@@ -49,9 +49,7 @@ function PageHeading({
   return (
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border/80">
       <div>
-        <div className="text-[11px] font-bold uppercase tracking-wider text-primary mb-1">
-          {eyebrow}
-        </div>
+        <div className="eyebrow mb-2">{eyebrow}</div>
         <h1 className="text-2xl sm:text-[32px] sm:leading-[40px] font-bold tracking-tight text-foreground">
           {title}
         </h1>
@@ -82,11 +80,6 @@ export default function BoardCalendar() {
       controller.signal
     )
       .then((reservations) => {
-        // Section 20 Calendar Event State Colors:
-        // APPROVED → IEEE Blue (#00629B)
-        // BORROWED / ACTIVE → INSAT Violet (#981D97)
-        // RETURNING / due today → IEEE Cyan (#00B5E2)
-        // OVERDUE → Red (#BA0C2F)
         const todayStr = DateTime.now().setZone(TZ).toISODate();
         const calEvents: EventInput[] = reservations.map((r) => {
           const isOverdue = r.derivedStatus === "OVERDUE";
@@ -100,18 +93,16 @@ export default function BoardCalendar() {
           let bgColor =
             (
               {
-                PENDING: "#B7791F",
-                DECLINED: "#667085",
-                CANCELLED: "#667085",
-                RETURNED: "#39892F",
+                PENDING: "#9a5b00",
+                DECLINED: "#5a6394",
+                CANCELLED: "#5a6394",
+                RETURNED: "#1d7a45",
               } as Record<string, string>
-            )[r.derivedStatus] ?? "#00629B";
-          if (isOverdue)
-            bgColor = "#BA0C2F"; // Red
-          else if (isReturningToday && isBorrowed) bgColor = "#00B5E2";
-          else if (isBorrowed)
-            bgColor = "#981D97"; // INSAT Violet
-          else if (isApproved) bgColor = "#00629B"; // IEEE Blue
+            )[r.derivedStatus] ?? "#1f5fe8";
+          if (isOverdue) bgColor = "#c81e3f";
+          else if (isReturningToday && isBorrowed) bgColor = "#0e7490";
+          else if (isBorrowed) bgColor = "#6a4df0";
+          else if (isApproved) bgColor = "#1f5fe8";
 
           const itemCodes = r.items
             .map((i) =>
@@ -162,19 +153,19 @@ export default function BoardCalendar() {
       <div className="flex flex-wrap items-center gap-3 text-xs">
         <span className="text-muted-foreground font-medium">Event Legend:</span>
         <div className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full bg-[#00629B]" />
+          <span className="w-3 h-3 rounded-full bg-[#1f5fe8]" />
           <span>Approved</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full bg-[#981D97]" />
+          <span className="w-3 h-3 rounded-full bg-[#6a4df0]" />
           <span>Borrowed</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full bg-[#00B5E2]" />
+          <span className="w-3 h-3 rounded-full bg-[#0e7490]" />
           <span>Due Today</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full bg-[#BA0C2F]" />
+          <span className="w-3 h-3 rounded-full bg-[#c81e3f]" />
           <span>Overdue</span>
         </div>
       </div>

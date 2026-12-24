@@ -66,8 +66,8 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       className={cn(
         "hidden lg:flex flex-col w-64 h-screen sticky top-0 select-none z-30 transition-colors",
         isBoard
-          ? "bg-[#002855] text-white border-r border-[#001D40]"
-          : "bg-card text-foreground border-r border-border"
+          ? "bg-sidebar text-white border-r border-white/10"
+          : "bg-card/70 text-foreground border-r border-border"
       )}
     >
       {/* Brand Header */}
@@ -86,7 +86,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
                 className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white/10 text-white font-semibold text-xs hover:bg-white/15 transition-all"
               >
                 <div className="flex items-center gap-2">
-                  <Compass className="w-4 h-4 text-[#00B5E2]" />
+                  <Compass className="w-4 h-4 text-brand-periwinkle" />
                   <span>Member Catalogue</span>
                 </div>
                 <ArrowRight className="w-3.5 h-3.5 opacity-70" />
@@ -94,10 +94,10 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
             ) : (
               <Link
                 to="/board"
-                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#002855] text-white font-semibold text-xs shadow-xs hover:bg-[#003875] transition-all"
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-brand-navy text-white font-semibold text-xs border border-white/10 shadow-xs hover:brightness-150 transition-all"
               >
                 <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[#00B5E2]" />
+                  <ShieldCheck className="w-4 h-4 text-brand-periwinkle" />
                   <span>Board Console</span>
                 </div>
                 <ArrowRight className="w-3.5 h-3.5 opacity-80" />
@@ -128,13 +128,13 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
               key={item.path}
               to={item.path}
               className={cn(
-                "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary min-h-[40px]",
+                "flex items-center gap-3 px-4 py-2.5 rounded-full text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary min-h-[40px]",
                 isBoard
                   ? isActive
-                    ? "bg-white/12 text-white font-semibold shadow-xs"
-                    : "text-white/75 hover:bg-white/8 hover:text-white"
+                    ? "bg-gradient-brand text-white font-semibold shadow-elevation"
+                    : "text-white/75 hover:bg-white/10 hover:text-white"
                   : isActive
-                    ? "bg-primary text-primary-foreground shadow-xs font-semibold"
+                    ? "bg-primary bg-gradient-brand text-primary-foreground shadow-elevation font-semibold"
                     : "text-muted-foreground hover:bg-surface-subtle hover:text-foreground"
               )}
               aria-current={isActive ? "page" : undefined}
@@ -157,7 +157,9 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           )}
         >
           <div className="flex items-center gap-2 text-xs font-semibold">
-            <LifeBuoy className={cn("w-4 h-4", isBoard ? "text-brand-cyan" : "text-primary")} />
+            <LifeBuoy
+              className={cn("w-4 h-4", isBoard ? "text-brand-periwinkle" : "text-primary")}
+            />
             <span>Equipment Desk</span>
           </div>
           <p

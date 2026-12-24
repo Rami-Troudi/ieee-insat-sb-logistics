@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QRCodeSVG } from "qrcode.react";
-const sessions = JSON.parse(readFileSync(".local/e2e-sessions.json", "utf8"));
+import { ORIGIN, SESSIONS_PATH } from "./environment";
+const sessions = JSON.parse(readFileSync(SESSIONS_PATH, "utf8"));
 async function login(page: Page) {
   await page.context().addCookies([
     {
@@ -86,7 +87,7 @@ test("equipment types have separate QR export alongside global export", async ({
       {
         id: `asset-${id}`,
         assetCode: code,
-        qrUrl: `http://127.0.0.1:5188/scan/${id.repeat(64)}`,
+        qrUrl: `${ORIGIN}/scan/${id.repeat(64)}`,
         serialNumber: null,
         state: "AVAILABLE",
         active: true,
@@ -112,7 +113,7 @@ test("equipment types have separate QR export alongside global export", async ({
   await expect(all.getByText("A-001")).toBeVisible();
   await expect(all.getByText("B-001")).toBeVisible();
 });
-test("camera uses the newly scanned reservation for the following material QR", async ({
+test("camera rejects an item label, then opens the reservation and stops without recording", async ({
   page,
 }) => {
   await login(page);
@@ -120,17 +121,10 @@ test("camera uses the newly scanned reservation for the following material QR", 
   await page.route("**/api/v1/board/reservations/camera-reservation", (route) =>
     route.fulfill({ json: { ...selected, id: "camera-reservation" } })
   );
-  const scans: Array<{ reservationId?: string }> = [];
-  await page.route("**/api/v1/board/scan", (route) => {
-    scans.push(route.request().postDataJSON());
-    return route.fulfill({
-      json: {
-        operation: "CHECKED_OUT",
-        assetName: "Camera Meter",
-        assetCode: "CAM-1",
-        borrowerName: "Camera Borrower",
-      },
-    });
+  const records: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/board/"))
+      records.push(request.url());
   });
   const qr = (value: string) =>
     "data:image/svg+xml;base64," +
@@ -170,19 +164,19 @@ test("camera uses the newly scanned reservation for the following material QR", 
       value: async () => canvas.captureStream(15),
     });
   });
+  const show = (value: string) =>
+    page.evaluate(
+      (image) => (window as unknown as { cameraQr: (value: string) => void }).cameraQr(image),
+      qr(value)
+    );
   await page.goto("/board/scan");
-  await page.evaluate(
-    (value) => (window as unknown as { cameraQr: (value: string) => void }).cameraQr(value),
-    qr("http://127.0.0.1:5188/board/scan?res=camera-reservation")
-  );
+  await show(ORIGIN + "/scan/" + "a".repeat(64));
   await page.getByRole("button", { name: "Start Camera" }).click();
+  await expect(page.getByText(/This is not a reservation QR/)).toBeVisible();
+  await show(ORIGIN + "/board/scan?res=camera-reservation");
   await expect(page.getByText("Borrower 100 · Approved")).toBeVisible();
-  await page.waitForTimeout(1700);
-  await page.evaluate(
-    (value) => (window as unknown as { cameraQr: (value: string) => void }).cameraQr(value),
-    qr("a".repeat(64))
-  );
-  await expect(page.getByText("Camera Meter #CAM-1", { exact: true })).toBeVisible();
-  expect(scans[0].reservationId).toBe("camera-reservation");
-  await page.getByRole("button", { name: "Stop Camera" }).click();
+  await expect(page.getByRole("button", { name: "Everything given" })).toBeVisible();
+  // Holding the QR in front of the camera must not record anything.
+  await expect(page.getByRole("button", { name: "Start Camera" })).toBeVisible();
+  expect(records).toHaveLength(0);
 });

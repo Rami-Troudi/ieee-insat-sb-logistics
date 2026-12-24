@@ -20,17 +20,24 @@ export const AppBrand: React.FC<AppBrandProps> = ({ className, to = "/app", isDa
     >
       {/* Official IEEE INSAT Student Branch Logo */}
       <div className="flex-shrink-0 flex items-center justify-center">
+        {!isDark && (
+          <img
+            src="/assets/ieee_insat_logo.png"
+            alt="IEEE INSAT Student Branch"
+            className="h-8 w-auto object-contain max-w-[145px] dark:hidden"
+          />
+        )}
         <img
-          src={isDark ? "/assets/ieee_insat_logo_white.png" : "/assets/ieee_insat_logo.png"}
+          src="/assets/ieee_insat_logo_white.png"
           alt="IEEE INSAT Student Branch"
-          className="h-8 w-auto object-contain max-w-[145px]"
+          className={cn("h-8 w-auto object-contain max-w-[145px]", !isDark && "hidden dark:block")}
         />
       </div>
 
       <div
         className={cn(
-          "flex flex-col text-left border-l pl-2",
-          isDark ? "border-white/20" : "border-border"
+          "flex-col text-left border-l pl-2",
+          isDark ? "flex border-white/20" : "hidden sm:flex border-border"
         )}
       >
         <span

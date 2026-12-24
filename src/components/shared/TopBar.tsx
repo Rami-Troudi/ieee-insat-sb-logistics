@@ -16,11 +16,14 @@ import {
   Compass,
   LogIn,
   LogOut,
+  Moon,
   ShieldCheck,
   ShoppingBag,
+  Sun,
   User as UserIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/lib/theme";
 import { useEffect, useState } from "react";
 
 type Notification = {
@@ -58,7 +61,11 @@ function NotificationBell({ userId }: { userId: string }) {
         if (!summary.ok) throw new Error("Could not load notifications. Please retry.");
         const counts = (await summary.json()) as { unread: number; total: number };
         if (active) {
-          setNotifications(data);
+          // Keep older pages the user already loaded; this runs on open and every minute.
+          setNotifications((current) => [
+            ...data,
+            ...current.filter((old) => !data.some((item) => item.id === old.id)),
+          ]);
           setUnreadCount(counts.unread);
           setTotal(counts.total);
           setError("");
@@ -253,9 +260,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSignOut,
 }) => {
   const hasBoardAccess = user?.role === "BOARD" || user?.role === "SUPERADMIN";
+  const { theme, toggle } = useTheme();
+  const nextTheme = theme === "dark" ? "light" : "dark";
+  const ThemeIcon = theme === "dark" ? Sun : Moon;
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between h-14 px-4 border-b border-border bg-card/95 backdrop-blur-sm select-none">
+    // The glass is on ::before because a filter on the header would trap the fixed mobile inbox.
+    <header className="sticky top-2 z-30 mx-2 sm:mx-4 mt-2 flex items-center justify-between h-14 px-3 sm:px-4 select-none before:absolute before:inset-0 before:-z-10 before:rounded-full before:border before:border-border before:bg-[var(--topbar)] before:backdrop-blur-lg before:backdrop-saturate-150 before:content-['']">
       {/* Mobile Brand (Compact) */}
       <div className="flex items-center gap-2 lg:hidden">
         <AppBrand to={isBoard ? "/board" : "/app"} />
@@ -264,14 +275,14 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Desktop Context Hierarchy */}
       <div className="hidden lg:flex items-center gap-3">
         {isBoard ? (
-          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground bg-surface-subtle px-3 py-1 rounded-md border border-border">
+          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground bg-surface-subtle px-3 py-1 rounded-full border border-border">
             <ShieldCheck className="w-4 h-4 text-primary" />
             <span className="text-foreground font-semibold">IEEE INSAT Student Branch</span>
             <span>•</span>
             <span className="font-mono text-muted-foreground">Logistics Console</span>
           </div>
         ) : (
-          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground bg-surface-subtle px-3 py-1 rounded-md border border-border">
+          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground bg-surface-subtle px-3 py-1 rounded-full border border-border">
             <span className="w-2 h-2 rounded-full bg-primary" />
             <span className="text-foreground font-semibold">IEEE INSAT Student Branch</span>
             <span>•</span>
@@ -282,29 +293,38 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Right Controls: Switcher, Cart & User Account */}
       <div className="flex items-center gap-1.5 sm:gap-2.5">
+        <button
+          type="button"
+          onClick={toggle}
+          className={cn(
+            "min-h-11 min-w-11 items-center justify-center rounded-full text-muted-foreground hover:bg-surface-subtle hover:text-foreground",
+            user ? "hidden sm:flex" : "flex"
+          )}
+          aria-label={`Switch to ${nextTheme} theme`}
+        >
+          <ThemeIcon className="h-5 w-5" />
+        </button>
         {user && <NotificationBell key={user.id} userId={user.id} />}
         {/* Quick Workspace Switcher for Board / Superadmin */}
         {hasBoardAccess && (
           <Link
             to={isBoard ? "/app/equipment" : "/board"}
             className={cn(
-              "flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-xs min-h-[34px]",
+              "hidden sm:flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-full transition-all shadow-xs min-h-[34px]",
               isBoard
                 ? "bg-surface-subtle border border-border text-foreground hover:bg-muted"
-                : "bg-[#002855] text-white hover:bg-[#003875]"
+                : "bg-brand-navy text-white border border-white/10 hover:brightness-150"
             )}
           >
             {isBoard ? (
               <>
                 <Compass className="w-3.5 h-3.5 text-primary" />
-                <span className="hidden xs:inline">Member View</span>
-                <span className="xs:hidden">Member</span>
+                <span>Member View</span>
               </>
             ) : (
               <>
-                <ShieldCheck className="w-3.5 h-3.5 text-[#00B5E2]" />
-                <span className="hidden xs:inline">Board Console</span>
-                <span className="xs:hidden">Board</span>
+                <ShieldCheck className="w-3.5 h-3.5 text-brand-periwinkle" />
+                <span>Board Console</span>
               </>
             )}
           </Link>
@@ -314,7 +334,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onOpenAuth}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shadow-xs min-h-[36px]"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full bg-primary bg-gradient-brand text-primary-foreground hover:brightness-110 transition-all shadow-elevation min-h-[36px]"
           >
             <LogIn className="w-3.5 h-3.5" />
             <span>Sign In</span>
@@ -396,7 +416,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                         </>
                       ) : (
                         <>
-                          <ShieldCheck className="w-4 h-4 text-[#00B5E2]" />
+                          <ShieldCheck className="w-4 h-4 text-primary" />
                           <span>Switch to Board Console</span>
                         </>
                       )}
@@ -406,6 +426,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
 
               <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={toggle}
+                className="gap-2 cursor-pointer min-h-[36px] text-xs font-medium sm:hidden"
+              >
+                <ThemeIcon className="w-4 h-4" />
+                <span>Switch to {nextTheme} theme</span>
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={onSignOut}
                 className="gap-2 text-destructive focus:text-destructive cursor-pointer min-h-[36px]"
@@ -421,7 +448,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onSignOut}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive/10 rounded-lg transition-colors min-h-[34px] border border-destructive/20 hover:border-destructive/40"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive/10 rounded-full transition-colors min-h-[34px] border border-destructive/20 hover:border-destructive/40"
             title="Sign out"
             aria-label="Sign out"
           >

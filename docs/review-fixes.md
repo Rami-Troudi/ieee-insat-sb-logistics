@@ -1,5 +1,7 @@
 # Approved review corrections — October 2026
 
+> **Update, December 2026:** deferred finding 1 is fixed: borrowers now confirm their email with a one-time code. Findings 3 and 4 no longer affect the app's scanner, which scans the reservation QR and records only after a tap; the per-label scan endpoint keeps its old behavior. Findings 2 and 5 are also fixed: changing a role signs the account out, and removing stock counts late units as missing until they are returned. The sections below describe the October state.
+
 This implementation addresses P2 findings 6–16 from the 4 October main review and the approved engineering recommendations. It is uncommitted. No deployment or production migration was requested.
 
 ## Explicitly deferred P1 findings

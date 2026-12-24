@@ -12,12 +12,12 @@ Configure these Vercel environment variables for Production and Preview:
 | TURSO_AUTH_TOKEN   | Token scoped to the SB database                                       |
 | BETTER_AUTH_SECRET | Random secret, at least 32 characters; use a different value from RAS |
 | APP_ORIGIN         | Exact HTTPS origin of this SB application                             |
-| BREVO_API_KEY      | Needed for reminder emails and optional email sign-in links           |
-| BREVO_SENDER_EMAIL | Verified sender address for reminder emails and magic links           |
+| BREVO_API_KEY      | **Required**: borrower sign-in codes, Board alerts and reminders      |
+| BREVO_SENDER_EMAIL | **Required**: verified sender address for those emails                |
 | BREVO_SENDER_NAME  | IEEE INSAT Student Branch                                             |
 | CRON_SECRET        | Secret used to authorize the scheduled return reminder job            |
 
-Account creation and password sign-in work without Brevo. Email links need a valid sender and API key. Keep provider credentials in Vercel only; never commit them.
+Borrowers cannot sign in without Brevo in Preview or Production, because their code is sent by email. Staff password sign-in works without it. Keep provider credentials in Vercel only; never commit them.
 
 The maintenance endpoint `GET /api/cron/return-reminders` cancels uncollected reservations after their 30-minute pickup deadline, creates return reminders, and delivers queued emails. Calls require `Authorization: Bearer <CRON_SECRET>`.
 
@@ -84,6 +84,8 @@ node scripts/check-database.mjs
 
 Restore recreates tables, data, indexes and triggers, then verifies integrity and foreign keys. Review account/loan counts and immutable audit history before any configuration switch. Restore application environment variables after the local drill. For production recovery, restore to a separate SB database using reviewed provider controls, validate it first, and switch configuration only during an authorized recovery operation. Live remote recovery was not exercised by this implementation.
 
-## Deferred P1 behavior
+## Former deferred P1 behavior
 
-All five P1 findings remain deferred: borrower account ownership, promotion-session invalidation, explicit scan modes/longer camera latching, inferred-return reservation matching, and overdue-capacity stock retirement. See [the current correction record](review-fixes.md) for the exact retained behaviors. Account disabling/password reset still revoke sessions as before; role promotion deliberately does not.
+Borrower account ownership, session invalidation on role change and overdue-capacity stock removal are fixed. The app's scanner now records only after a tap; the older per-label scan endpoint keeps its inferred behavior. See [the correction record](review-fixes.md).
+
+Changing a role signs the account out. Staff sign in with a password, so a borrower promoted to staff needs one set by a superadmin first.

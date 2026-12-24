@@ -9,14 +9,14 @@ const secret = process.env.BETTER_AUTH_SECRET;
 const origin = process.env.APP_ORIGIN;
 if (
   !url?.startsWith("file:") ||
-  !url.replaceAll("\\", "/").endsWith("/.local/e2e.db") ||
+  !/\/\.local\/e2e(-[1-9])?\.db$/.test(url.replaceAll("\\", "/")) ||
   !secret ||
   !origin
 ) {
   throw new Error("E2E setup requires the isolated local database, test secret, and app origin.");
 }
 const databasePath = url.slice("file:".length);
-const sessionsPath = resolve(".local/e2e-sessions.json");
+const sessionsPath = databasePath.replace(/\.db$/, "-sessions.json");
 await mkdir(dirname(databasePath), { recursive: true });
 await rm(databasePath, { force: true });
 const client = createClient({ url });

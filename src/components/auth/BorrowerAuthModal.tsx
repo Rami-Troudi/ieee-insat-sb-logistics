@@ -34,6 +34,8 @@ export const BorrowerAuthModal: React.FC<BorrowerAuthModalProps> = ({
   const [email, setEmail] = useState("");
   const [membership, setMembership] = useState<"IEEE" | "EXTERNAL">("IEEE");
   const [phone, setPhone] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+  const [code, setCode] = useState("");
   const [borrowerError, setBorrowerError] = useState("");
   const [borrowerSubmitting, setBorrowerSubmitting] = useState(false);
 
@@ -68,11 +70,13 @@ export const BorrowerAuthModal: React.FC<BorrowerAuthModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setAuthMode(initialMode);
+      setCodeSent(false);
+      setCode("");
+      setBorrowerError("");
     }
   }, [isOpen, initialMode]);
 
-  const onSubmitBorrower = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitBorrower = async (withCode: boolean) => {
     setBorrowerError("");
     const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
     if (!firstName.trim() || !lastName.trim() || !email.trim()) {
@@ -92,6 +96,7 @@ export const BorrowerAuthModal: React.FC<BorrowerAuthModalProps> = ({
           email: email.trim().toLowerCase(),
           membership,
           phone: phone.trim(),
+          ...(withCode ? { code: code.trim() } : {}),
         }),
       });
       if (!response.ok) {
@@ -99,6 +104,11 @@ export const BorrowerAuthModal: React.FC<BorrowerAuthModalProps> = ({
           error?: { message?: string };
         };
         throw new Error(data.error?.message ?? "Could not complete sign up. Please try again.");
+      }
+      if (!withCode) {
+        setCode("");
+        setCodeSent(true);
+        return;
       }
       localStorage.setItem("sb_onboarding_completed", "true");
       localStorage.setItem("sb_borrower_email", email.trim().toLowerCase());
@@ -205,112 +215,169 @@ export const BorrowerAuthModal: React.FC<BorrowerAuthModalProps> = ({
               </DialogDescription>
             </DialogHeader>
 
-            <form onSubmit={onSubmitBorrower} className="space-y-3 pt-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="space-y-1">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitBorrower(codeSent);
+              }}
+              className="space-y-3 pt-3"
+            >
+              {codeSent ? (
+                <div className="space-y-2">
+                  <p className="text-sm text-foreground">
+                    We sent a 6-digit code to <strong className="break-all">{email.trim()}</strong>.
+                    It expires in 10 minutes. Check your spam folder too.
+                  </p>
                   <label
-                    htmlFor="borrower-first-name"
+                    htmlFor="borrower-code"
                     className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block"
                   >
-                    Name *
+                    Sign-in code *
                   </label>
                   <Input
-                    id="borrower-first-name"
-                    type="text"
+                    id="borrower-code"
                     required
-                    value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
-                    placeholder="e.g. Ahmed"
-                    className="min-h-[38px] text-xs"
+                    autoFocus
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    title="6 digits"
+                    maxLength={6}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                    className="min-h-11 text-center font-mono text-lg tracking-widest"
                   />
+                  <div className="flex justify-between text-xs">
+                    <button
+                      type="button"
+                      disabled={borrowerSubmitting}
+                      onClick={() => {
+                        setCodeSent(false);
+                        setBorrowerError("");
+                      }}
+                      className="min-h-10 text-primary hover:underline"
+                    >
+                      Change my details
+                    </button>
+                    <button
+                      type="button"
+                      disabled={borrowerSubmitting}
+                      onClick={() => void submitBorrower(false)}
+                      className="min-h-10 text-primary hover:underline"
+                    >
+                      Send a new code
+                    </button>
+                  </div>
                 </div>
-
-                <div className="space-y-1">
-                  <label
-                    htmlFor="borrower-last-name"
-                    className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block"
-                  >
-                    Surname *
-                  </label>
-                  <Input
-                    id="borrower-last-name"
-                    type="text"
-                    required
-                    value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
-                    placeholder="e.g. Ben Mansour"
-                    className="min-h-[38px] text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label
-                  htmlFor="borrower-email"
-                  className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block"
-                >
-                  Institutional Email / Email address *
-                </label>
-                <Input
-                  id="borrower-email"
-                  aria-label="Email address"
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="e.g. ahmed.bm@insat.u-carthage.tn"
-                  className="min-h-[38px] text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                  Affiliation *
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      { id: "IEEE", label: "IEEE Member" },
-                      { id: "EXTERNAL", label: "External / Guest" },
-                    ] as const
-                  ).map((m) => {
-                    const isSelected = membership === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setMembership(m.id)}
-                        className={cn(
-                          "h-9 rounded-xl text-xs font-semibold border transition-all flex items-center justify-center",
-                          isSelected
-                            ? "bg-primary text-primary-foreground border-primary shadow-xs font-bold"
-                            : "bg-background border-input text-foreground hover:bg-surface-subtle"
-                        )}
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="borrower-first-name"
+                        className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block"
                       >
-                        {m.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                        Name *
+                      </label>
+                      <Input
+                        id="borrower-first-name"
+                        type="text"
+                        required
+                        value={firstName}
+                        onChange={(e) => setFirstName(e.target.value)}
+                        placeholder="e.g. Ahmed"
+                        className="min-h-[38px] text-xs"
+                      />
+                    </div>
 
-              <div className="space-y-1">
-                <label
-                  htmlFor="borrower-phone"
-                  className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block"
-                >
-                  Phone Number *
-                </label>
-                <Input
-                  id="borrower-phone"
-                  type="tel"
-                  required
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+216 98 765 432"
-                  className="min-h-[38px] text-xs"
-                />
-              </div>
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="borrower-last-name"
+                        className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block"
+                      >
+                        Surname *
+                      </label>
+                      <Input
+                        id="borrower-last-name"
+                        type="text"
+                        required
+                        value={lastName}
+                        onChange={(e) => setLastName(e.target.value)}
+                        placeholder="e.g. Ben Mansour"
+                        className="min-h-[38px] text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="borrower-email"
+                      className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block"
+                    >
+                      Institutional Email / Email address *
+                    </label>
+                    <Input
+                      id="borrower-email"
+                      aria-label="Email address"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="e.g. ahmed.bm@insat.u-carthage.tn"
+                      className="min-h-[38px] text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
+                      Affiliation *
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { id: "IEEE", label: "IEEE Member" },
+                          { id: "EXTERNAL", label: "External / Guest" },
+                        ] as const
+                      ).map((m) => {
+                        const isSelected = membership === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setMembership(m.id)}
+                            className={cn(
+                              "h-9 rounded-xl text-xs font-semibold border transition-all flex items-center justify-center",
+                              isSelected
+                                ? "bg-primary text-primary-foreground border-primary shadow-xs font-bold"
+                                : "bg-background border-input text-foreground hover:bg-surface-subtle"
+                            )}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="borrower-phone"
+                      className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block"
+                    >
+                      Phone Number *
+                    </label>
+                    <Input
+                      id="borrower-phone"
+                      type="tel"
+                      required
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+216 98 765 432"
+                      className="min-h-[38px] text-xs"
+                    />
+                  </div>
+                </>
+              )}
 
               {borrowerError && (
                 <div
@@ -328,7 +395,13 @@ export const BorrowerAuthModal: React.FC<BorrowerAuthModalProps> = ({
                 className="w-full h-10 text-xs font-bold gap-2 rounded-xl mt-3 shadow-xs"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>{borrowerSubmitting ? "Signing in..." : "Continue to Reservations"}</span>
+                <span>
+                  {borrowerSubmitting
+                    ? "Please wait…"
+                    : codeSent
+                      ? "Sign in"
+                      : "Send me a sign-in code"}
+                </span>
               </Button>
 
               <div className="flex flex-col items-center gap-1.5 pt-2">

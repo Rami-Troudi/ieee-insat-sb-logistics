@@ -45,125 +45,107 @@ export interface StatusConfigItem {
 }
 
 export const STATUS_CONFIG: Record<string, StatusConfigItem> = {
-  DECLINED: { label: "Declined", variant: "danger", icon: XCircle, iconClass: "text-destructive" },
-  // --- 1. Pending (Neutral / Slate) ---
+  DECLINED: { label: "Declined", variant: "danger", icon: XCircle },
+  // --- 1. Pending ---
   PENDING: {
     label: "Pending",
     variant: "pending",
     icon: Clock,
-    iconClass: "text-[#667085]",
   },
   WAITING: {
     label: "Waiting Handover",
     variant: "pending",
     icon: Clock,
-    iconClass: "text-[#667085]",
   },
 
-  // --- 2. Approved (IEEE Blue #00629B) ---
+  // --- 2. Approved ---
   APPROVED: {
     label: "Approved",
     variant: "approved",
     icon: CheckCircle2,
-    iconClass: "text-[#00629b]",
   },
   PARTIALLY_APPROVED: {
     label: "Partially Approved",
     variant: "approved",
     icon: CheckCircle2,
-    iconClass: "text-[#00629b]",
   },
 
-  // --- 3. Borrowed / Active (INSAT Violet #981D97) ---
+  // --- 3. Borrowed / Active ---
   ACTIVE: {
     label: "Borrowed",
     variant: "borrowed",
     icon: Info,
-    iconClass: "text-[#981d97]",
   },
   BORROWED: {
     label: "Borrowed",
     variant: "borrowed",
     icon: Info,
-    iconClass: "text-[#981d97]",
   },
   HANDED_OVER: {
     label: "Handed Over",
     variant: "borrowed",
     icon: CheckCircle2,
-    iconClass: "text-[#981d97]",
   },
 
-  // --- 4. Returned / Completed (Green #00843D) ---
+  // --- 4. Returned / Completed ---
   RETURNED: {
     label: "Returned",
     variant: "returned",
     icon: CheckCircle2,
-    iconClass: "text-[#00843d]",
   },
   COMPLETED: {
     label: "Completed",
     variant: "returned",
     icon: CheckCircle2,
-    iconClass: "text-[#00843d]",
   },
   AVAILABLE: {
     label: "Available",
     variant: "returned",
     icon: CheckCircle2,
-    iconClass: "text-[#00843d]",
   },
 
-  // --- 5. Overdue / Danger (Red #BA0C2F) ---
+  // --- 5. Overdue / Danger ---
   OVERDUE: {
     label: "Overdue",
     variant: "overdue",
     icon: AlertTriangle,
-    iconClass: "text-[#ba0c2f]",
   },
   DAMAGED: {
     label: "Damaged",
     variant: "danger",
     icon: AlertCircle,
-    iconClass: "text-[#ba0c2f]",
   },
   LOST: {
     label: "Lost",
     variant: "danger",
     icon: AlertCircle,
-    iconClass: "text-[#ba0c2f]",
   },
   REJECTED: {
     label: "Declined",
     variant: "danger",
     icon: XCircle,
-    iconClass: "text-[#ba0c2f]",
   },
 
-  // --- 6. Cancelled / Muted Gray (#98A2B3) ---
+  // --- 6. Cancelled / Muted Gray ---
   CANCELLED: {
     label: "Cancelled",
     variant: "pending",
     icon: XCircle,
-    iconClass: "text-[#98a2b3]",
   },
   CLOSED: {
     label: "Closed",
     variant: "pending",
     icon: XCircle,
-    iconClass: "text-[#98a2b3]",
   },
   EXPIRED: {
     label: "Expired",
     variant: "pending",
     icon: Clock,
-    iconClass: "text-[#98a2b3]",
   },
   RETIRED: {
     label: "Retired",
     variant: "pending",
     icon: XCircle,
-    iconClass: "text-[#98a2b3]",
   },
 
   // --- 7. Warnings / Transitions ---
@@ -171,25 +153,21 @@ export const STATUS_CONFIG: Record<string, StatusConfigItem> = {
     label: "Due Soon",
     variant: "warning",
     icon: Clock,
-    iconClass: "text-[#d97706]",
   },
   MAINTENANCE: {
     label: "Maintenance",
     variant: "warning",
     icon: AlertTriangle,
-    iconClass: "text-[#d97706]",
   },
   PARTIALLY_RETURNED: {
     label: "Partially Returned",
     variant: "warning",
     icon: AlertTriangle,
-    iconClass: "text-[#d97706]",
   },
   RETURN_REQUESTED: {
     label: "Return Requested",
     variant: "warning",
     icon: RotateCcw,
-    iconClass: "text-[#d97706]",
   },
 };
 

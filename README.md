@@ -19,7 +19,7 @@ Start the API and web app in separate terminals:
     npm run dev:api
     npm run dev
 
-Open <http://127.0.0.1:5173/app>. The first screen lets members identify themselves passwordlessly with their name and email. Members can also browse equipment and select several types and quantities before providing their details. Optional one-time email links need the Brevo variables in .env.
+Open <http://127.0.0.1:5173/app>. Members sign in with their details and a 6-digit code sent by email. Without Brevo configured, local development prints the code in the API terminal. Members can also browse equipment and select several types and quantities before providing their details. Sending the code by email needs the Brevo variables in .env.
 
 To create the initial Superadmin account and generate its password, set SUPERADMIN_EMAIL in .env, then run:
 
@@ -29,8 +29,11 @@ The command prints a random password once. Use the Admin sign in tab with that e
 
 ## Product flows
 
-- Members select multiple equipment types and quantities, choose a pickup and return window, reserve personally or for an active chapter, and follow reservation status.
-- Board accounts approve or decline equipment quantities, manage the equipment catalogue, print QR labels, scan collections and returns, and review the calendar and audit log. Approval reserves quantities for the requested window. Individual units are identified only at pickup by scanning their labels or selecting the actual labels in the PC handover dialog.
+- Members select equipment types and quantities, choose a pickup and return window, and follow their request. The + button stops at the available quantity; the stock count is never shown.
+- Board accounts are emailed about each new request and each late loan. They approve, or decline with an optional reason, and the borrower is notified.
+- At pickup the Board scans the borrower's reservation QR once and taps **Everything given**. At return they scan it again and tap **Everything returned**, or lower a quantity if something is missing. The loan stays open until everything is back.
+- Units are assigned automatically, so asset codes on a loan are bookkeeping and may differ from the label on the physical item. Quantities are exact.
+- Board accounts also manage the catalogue, labels, calendar and audit log.
 - Superadmins manage account roles.
 - The application uses USER, BOARD, and SUPERADMIN roles, Better Auth sessions, relational storage, immutable audit events, and an Africa/Tunis timezone.
 
@@ -55,4 +58,4 @@ Use `npm run db:generate -- descriptive_name` to create the next empty increment
 
 The review fixes and verification coverage are documented in [docs/review-fixes.md](docs/review-fixes.md).
 
-Current corrections and all five deferred P1 findings: [review record](docs/review-fixes.md). Apply migration 0006 before running the updated worker. Backup/restore and preflight instructions are in [operations](docs/operations.md); generated output rules are in [artifact policy](docs/generated-artifacts.md).
+Corrections and the status of the five P1 findings: [review record](docs/review-fixes.md). Apply migration 0006 before running the updated worker. Backup/restore and preflight instructions are in [operations](docs/operations.md); generated output rules are in [artifact policy](docs/generated-artifacts.md).

@@ -15,6 +15,7 @@ export interface EquipmentItem {
 interface EquipmentCardProps {
   item: EquipmentItem;
   quantity?: number;
+  limit?: { canAddMore: boolean; atLimit: boolean; tooMany: boolean };
   onAdd: () => void;
   onIncrement: () => void;
   onDecrement: () => void;
@@ -23,6 +24,7 @@ interface EquipmentCardProps {
 export const EquipmentCard: React.FC<EquipmentCardProps> = ({
   item,
   quantity = 0,
+  limit,
   onAdd,
   onIncrement,
   onDecrement,
@@ -34,7 +36,7 @@ export const EquipmentCard: React.FC<EquipmentCardProps> = ({
   const availabilityLabel = isAvailable ? "Available" : "Unavailable";
 
   return (
-    <div className="group flex flex-col justify-between rounded-xl border border-border bg-card overflow-hidden hover:border-primary/50 transition-all shadow-sm hover:shadow-md">
+    <div className="group flex flex-col justify-between rounded-xl border border-border bg-card overflow-hidden hover:border-primary/60 hover:-translate-y-0.5 transition-all shadow-sm hover:shadow-elevation">
       {/* Photo Container with fixed 4:3 aspect ratio */}
       <div className="relative aspect-[4/3] w-full bg-muted/40 overflow-hidden">
         <img
@@ -80,6 +82,16 @@ export const EquipmentCard: React.FC<EquipmentCardProps> = ({
 
       {/* Card Action Footer */}
       <div className="p-3 pt-0">
+        {inCart && limit?.atLimit && (
+          <p role="status" className="mb-1.5 text-[11px] font-semibold text-primary">
+            Maximum reached
+          </p>
+        )}
+        {inCart && limit?.tooMany && (
+          <p role="alert" className="mb-1.5 text-[11px] font-semibold text-destructive">
+            Not enough for these dates
+          </p>
+        )}
         {inCart ? (
           <div className="flex items-center justify-between border border-primary/40 bg-primary/5 rounded-lg p-1">
             <button
@@ -94,7 +106,7 @@ export const EquipmentCard: React.FC<EquipmentCardProps> = ({
             <button
               type="button"
               onClick={onIncrement}
-              disabled={quantity >= 100}
+              disabled={quantity >= 100 || limit?.canAddMore === false}
               className="w-10 h-10 rounded-md bg-background border border-border flex items-center justify-center text-foreground hover:bg-muted active:scale-95 disabled:opacity-40 transition-all focus-visible:ring-2 focus-visible:ring-primary"
               aria-label={`Increase ${item.name} quantity`}
             >

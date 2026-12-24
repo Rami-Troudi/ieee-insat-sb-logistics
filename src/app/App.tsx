@@ -43,7 +43,8 @@ import { TopBar } from "@/components/shared/TopBar";
 import { MobileBottomNav } from "@/components/shared/MobileBottomNav";
 import { SearchInput } from "@/components/shared/SearchInput";
 import { StatusBadge, type DomainStatus } from "@/components/shared/StatusBadge";
-import { Metric } from "@/components/shared/Metric";
+import { Globe } from "@/components/shared/Globe";
+import { Metric, MetricPanel } from "@/components/shared/Metric";
 import { EmptyState, ErrorState } from "@/components/shared/FeedbackStates";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { EquipmentCard, type EquipmentItem } from "@/components/equipment/EquipmentCard";
@@ -52,10 +53,12 @@ import {
   AssetQrStickerModal,
   type AssetStickerData,
 } from "@/components/equipment/AssetQrStickerModal";
+import { HandoverPanel } from "@/components/HandoverPanel";
+import { useSelectionLimits } from "@/lib/use-selection-limits";
 import { readSelection, storeSelection } from "@/lib/selection-storage";
 import type { ReservationDTO } from "@/shared/contracts";
 import { api, allPages, post, patch } from "@/lib/api";
-import { fmtDay, fmtTime, titleCase } from "@/lib/format";
+import { fmtDay, fmtTime, fmtWindow, titleCase } from "@/lib/format";
 const BoardCalendar = lazy(() => import("@/components/BoardCalendar"));
 const BoardScan = lazy(() => import("@/components/BoardScan"));
 async function exportQrLabels(
@@ -108,13 +111,6 @@ export type InventoryItem = Item & {
     active: boolean;
   }>;
 };
-export type AllocationCandidate = {
-  lineId: string;
-  assets: Array<{ id: string; assetCode: string; serialNumber: string | null; state: string }>;
-};
-
-const fmtWindow = (start: string, end: string) =>
-  `${fmtDay(start)} · ${fmtTime(start)}–${DateTime.fromISO(start).setZone(TZ).toISODate() === DateTime.fromISO(end).setZone(TZ).toISODate() ? "" : fmtDay(end) + " · "}${fmtTime(end)}`;
 const dateInput = (date: DateTime) => date.setZone(TZ).toFormat("yyyy-LL-dd'T'HH:mm");
 const isoFromInput = (value: string) =>
   DateTime.fromFormat(value, "yyyy-LL-dd'T'HH:mm", { zone: TZ }).toUTC().toISO() ?? "";
@@ -282,8 +278,8 @@ function AppFrame() {
   };
 
   return (
-    <div className="app-shell flex min-h-screen bg-background text-foreground antialiased selection:bg-primary/20">
-      {/* Persistent Desktop Sidebar (Board uses IEEE Navy, Member uses clean card) */}
+    <div className="app-shell flex min-h-screen text-foreground antialiased selection:bg-primary/20">
+      {/* Persistent Desktop Sidebar (dark for the Board in both themes) */}
       <DesktopSidebar isBoard={isBoardPath} user={user} onSignOut={handleSignOut} />
 
       {/* Main Column Pane */}
@@ -305,7 +301,7 @@ function AppFrame() {
                 role="status"
               >
                 <div className="flex items-center gap-2.5">
-                  <span className="w-6 h-6 rounded-full bg-primary text-white flex items-center justify-center shrink-0">
+                  <span className="w-6 h-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center shrink-0">
                     <Check size={14} className="stroke-[3]" />
                   </span>
                   <span className="font-medium text-foreground">{notice}</span>
@@ -493,9 +489,7 @@ function PageHeading({
   return (
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border/80">
       <div>
-        <div className="text-[11px] font-bold uppercase tracking-wider text-primary mb-1">
-          {eyebrow}
-        </div>
+        <div className="eyebrow mb-2">{eyebrow}</div>
         <h1 className="text-2xl sm:text-[32px] sm:leading-[40px] font-bold tracking-tight text-foreground">
           {title}
         </h1>
@@ -722,6 +716,7 @@ function Catalogue({
   const [availableOnly, setAvailableOnly] = useState(false);
 
   const cartCount = Object.values(cart).reduce((sum, qty) => sum + qty, 0);
+  const limitFor = useSelectionLimits(cart, isoFromInput(start), isoFromInput(end));
 
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -781,7 +776,7 @@ function Catalogue({
       return;
     }
     const currentQty = cart[item.id] ?? 0;
-    if (currentQty >= 100) return;
+    if (currentQty >= 100 || (currentQty > 0 && !limitFor(item.id).canAddMore)) return;
     setCart({ ...cart, [item.id]: currentQty + 1 });
     setNotice(`${item.name} added to selection.`);
   };
@@ -800,29 +795,31 @@ function Catalogue({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-6">
-      {/* Top Header: Section 15 */}
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+      {/* Branch banner */}
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-mesh px-5 py-6 sm:px-8 sm:py-9 text-white shadow-elevation flex flex-wrap items-end justify-between gap-4">
+        <Globe className="absolute -right-10 -top-8 w-64 sm:right-24 sm:-top-6 sm:w-80 text-white/30" />
+        <div className="relative">
+          <p className="font-script text-2xl sm:text-3xl leading-none text-white/90">
+            Grow Into Legacy
+          </p>
+          <h1 className="mt-2 text-3xl sm:text-5xl sm:leading-[1.1] font-semibold tracking-tight text-white">
             Equipment catalogue
           </h1>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            Find the equipment you need.
-          </p>
+          <p className="mt-2 text-sm text-white/85">Find the equipment you need.</p>
         </div>
 
         {/* View Selection button */}
         <Button
           asChild
-          variant="default"
+          variant="outline"
           size="sm"
-          className="gap-2 min-h-11 px-3.5 shadow-xs shrink-0"
+          className="relative gap-2 min-h-11 px-4 shrink-0 border-white bg-white text-[#070fdd] hover:bg-white/90 hover:text-[#070fdd]"
         >
           <Link to="/app/selection" aria-label="View selection">
             <ShoppingBag className="w-4 h-4" />
             <span className="font-semibold">View selection</span>
             {cartCount > 0 && (
-              <span className="ml-0.5 px-1.5 py-0.2 bg-white text-primary rounded-full text-xs font-bold">
+              <span className="ml-0.5 px-1.5 bg-[#070fdd] text-white rounded-full text-xs font-bold">
                 {cartCount}
               </span>
             )}
@@ -850,9 +847,9 @@ function Catalogue({
             type="button"
             onClick={() => setAvailableOnly(!availableOnly)}
             className={cn(
-              "min-h-11 px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all shrink-0 active:scale-95 focus-visible:ring-2 focus-visible:ring-primary",
+              "min-h-11 px-4 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition-all shrink-0 active:scale-95 focus-visible:ring-2 focus-visible:ring-primary",
               availableOnly
-                ? "bg-[#e6f6ed] border-[#b3e6c9] text-[#00843d] font-bold"
+                ? "bg-[var(--success-bg)] border-[var(--success-border)] text-[var(--success-text)] font-bold"
                 : "bg-card border-input text-muted-foreground hover:text-foreground"
             )}
             aria-pressed={availableOnly}
@@ -860,7 +857,7 @@ function Catalogue({
             <span
               className={cn(
                 "w-2 h-2 rounded-full",
-                availableOnly ? "bg-[#00843d]" : "bg-muted-foreground/40"
+                availableOnly ? "bg-[var(--success-text)]" : "bg-muted-foreground/40"
               )}
             />
             <span className="hidden xs:inline">In stock</span>
@@ -877,7 +874,7 @@ function Catalogue({
                 type="button"
                 onClick={() => setSelectedCategory(category)}
                 className={cn(
-                  "min-h-11 px-3.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all flex items-center gap-1.5 border active:scale-95 focus-visible:ring-2 focus-visible:ring-primary",
+                  "min-h-11 px-4 rounded-full text-xs font-medium whitespace-nowrap transition-all flex items-center gap-1.5 border active:scale-95 focus-visible:ring-2 focus-visible:ring-primary",
                   isSelected
                     ? "bg-primary text-primary-foreground border-primary font-bold shadow-xs"
                     : "bg-card border-border/80 text-muted-foreground hover:text-foreground hover:bg-surface-subtle"
@@ -912,6 +909,7 @@ function Catalogue({
               key={item.id}
               item={item}
               quantity={cart[item.id] ?? 0}
+              limit={limitFor(item.id)}
               onAdd={() => handleAdd(item)}
               onIncrement={() => handleIncrement(item)}
               onDecrement={() => handleDecrement(item)}
@@ -926,7 +924,7 @@ function Catalogue({
           <Link
             to="/app/selection"
             aria-label="Review cart and reserve"
-            className="flex min-h-11 items-center justify-between px-4 py-3.5 bg-primary text-primary-foreground rounded-2xl shadow-elevation hover:bg-primary/95 active:scale-[0.99] transition-all group"
+            className="flex min-h-11 items-center justify-between px-4 py-3.5 bg-primary bg-gradient-brand text-primary-foreground rounded-2xl shadow-elevation hover:brightness-110 active:scale-[0.99] transition-all group"
           >
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center font-bold text-xs">
@@ -940,7 +938,7 @@ function Catalogue({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs font-bold bg-white text-primary px-3 py-1.5 rounded-xl shadow-xs group-hover:translate-x-0.5 transition-transform">
+            <div className="flex items-center gap-1.5 text-xs font-bold bg-white text-[#070fdd] px-3 py-1.5 rounded-xl shadow-xs group-hover:translate-x-0.5 transition-transform">
               <span>Review Selection</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </div>
@@ -1004,6 +1002,8 @@ function SelectionPage({
   }, [start, end, retry]);
 
   const cartItems = items.filter((item) => cart[item.id]);
+  const limitFor = useSelectionLimits(cart, isoFromInput(start), isoFromInput(end));
+  const tooMany = cartItems.some((item) => limitFor(item.id).tooMany);
 
   const submit = async () => {
     if (!user) {
@@ -1040,7 +1040,7 @@ function SelectionPage({
             Selected items
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            The Board approves quantities. Individual material labels are recorded at pickup.
+            The Board reviews your request and you are notified of the answer.
           </p>
         </div>
         <Button asChild variant="outline" size="sm" className="gap-1.5">
@@ -1081,6 +1081,16 @@ function SelectionPage({
                     <p className="text-[11px] text-muted-foreground mt-0.5">
                       {item.available ? "Available for this window" : "Unavailable for this window"}
                     </p>
+                    {limitFor(item.id).atLimit && (
+                      <p role="status" className="text-[11px] font-semibold text-primary mt-0.5">
+                        Maximum reached for these dates
+                      </p>
+                    )}
+                    {limitFor(item.id).tooMany && (
+                      <p role="alert" className="text-[11px] font-semibold text-destructive mt-0.5">
+                        Not enough for these dates. Lower the quantity or change the dates.
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center border border-border rounded-lg bg-surface-subtle p-1">
                     <button
@@ -1102,7 +1112,7 @@ function SelectionPage({
                     <button
                       type="button"
                       aria-label={`Increase ${item.name} quantity`}
-                      disabled={cart[item.id] >= 100}
+                      disabled={cart[item.id] >= 100 || !limitFor(item.id).canAddMore}
                       onClick={() => setCart({ ...cart, [item.id]: cart[item.id] + 1 })}
                       className="w-8 h-8 rounded-md bg-card border border-border flex items-center justify-center text-foreground hover:bg-muted active:scale-95 transition-all text-sm font-bold disabled:opacity-40"
                     >
@@ -1168,7 +1178,7 @@ function SelectionPage({
 
             <Button
               className="w-full min-h-11 font-semibold gap-2 shadow-xs"
-              disabled={busy || !cartItems.length}
+              disabled={busy || !cartItems.length || tooMany}
               onClick={submit}
             >
               {busy ? "Submitting request…" : "Send reservation request"}
@@ -1353,16 +1363,17 @@ function MyReservations({ user }: { user: User }) {
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/50">
-                {["PENDING", "APPROVED"].includes(r.status) && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => cancel(r.id)}
-                    className="text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  >
-                    Cancel reservation
-                  </Button>
-                )}
+                {["PENDING", "APPROVED"].includes(r.status) &&
+                  Date.parse(r.pickupAt) > Date.now() && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => cancel(r.id)}
+                      className="text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    >
+                      Cancel reservation
+                    </Button>
+                  )}
                 {r.status === "APPROVED" && (
                   <Button
                     variant="default"
@@ -1394,12 +1405,12 @@ function MyReservations({ user }: { user: User }) {
           <DialogHeader>
             <DialogTitle>Desk Handover QR</DialogTitle>
             <DialogDescription>
-              Present this reservation QR to the Board for pickup or return. They will scan each
-              material to record the handover.
+              Show this QR to the Board when you pick up and again when you return. One scan covers
+              all your items.
             </DialogDescription>
           </DialogHeader>
           {selectedQr && (
-            <div className="p-4 bg-white rounded-xl border border-border inline-block mx-auto shadow-sm">
+            <div className="light p-4 bg-white rounded-xl border border-border inline-block mx-auto shadow-sm">
               <QRCodeSVG
                 value={`${window.location.origin}/board/scan?res=${selectedQr.id}`}
                 size={180}
@@ -1451,7 +1462,7 @@ function BoardDashboard() {
       />
 
       {/* Metric Cards Grid: Section 19 */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <MetricPanel>
         <Metric
           label="Pickups Today"
           value={data?.pickupsToday ?? "—"}
@@ -1463,23 +1474,21 @@ function BoardDashboard() {
           value={data?.returnsToday ?? "—"}
           description="Equipment expected back"
           icon={Check}
-          variant="success"
         />
         <Metric
           label="Currently Borrowed"
           value={data?.currentlyBorrowed ?? "—"}
           description="Out with members"
           icon={Package}
-          variant="secondary"
         />
         <Metric
           label="Past Return Time"
           value={data?.overdue ?? "—"}
           description="Overdue check-ins"
           icon={Clock3}
-          variant={data?.overdue ? "danger" : "default"}
+          alert={Boolean(data?.overdue)}
         />
-      </div>
+      </MetricPanel>
 
       {/* Operational Schedules Side by Side */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1534,7 +1543,7 @@ function BoardDashboard() {
         <section className="rounded-xl border border-border bg-card p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-border/70">
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-[#e6f6ed] text-[#00843d] flex items-center justify-center">
+              <div className="w-8 h-8 rounded-lg bg-[var(--success-bg)] text-[var(--success-text)] flex items-center justify-center">
                 <Check className="w-4 h-4" />
               </div>
               <div>
@@ -1587,12 +1596,12 @@ function BoardReservations({ setNotice }: { setNotice: (message: string) => void
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("ALL");
-  const [candidates, setCandidates] = useState<AllocationCandidate[]>([]);
-  const [selectedAssets, setSelectedAssets] = useState<Record<string, string[]>>({});
   const [deleteTarget, setDeleteTarget] = useState<Reservation | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [handoverTarget, setHandoverTarget] = useState<Reservation | null>(null);
-  const [handingOver, setHandingOver] = useState(false);
+  const [declineTarget, setDeclineTarget] = useState<Reservation | null>(null);
+  const [declineReason, setDeclineReason] = useState("");
+  const [declining, setDeclining] = useState(false);
   const [borrowerInfo, setBorrowerInfo] = useState<{
     name: string;
     email: string;
@@ -1675,68 +1684,43 @@ function BoardReservations({ setNotice }: { setNotice: (message: string) => void
     }
   };
 
-  const openAllocation = async (reservation: Reservation) => {
+  const approve = async (id: string) => {
     try {
-      const detail = await api<Reservation & { allocationCandidates: AllocationCandidate[] }>(
-        `/api/v1/board/reservations/${reservation.id}`
-      );
-      setCandidates(detail.allocationCandidates);
-      setSelectedAssets({});
-      setHandoverTarget(detail);
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : "Could not load available assets.");
-    }
-  };
-
-  const act = async (id: string, action: "approve" | "decline") => {
-    try {
-      if (action === "approve") {
-        await api(`/api/v1/board/reservations/${id}/approve`, post());
-      } else {
-        await api(`/api/v1/board/reservations/${id}/decline`, post());
-      }
-      setNotice(
-        action === "approve"
-          ? "Reservation approved. Material labels will be recorded at pickup."
-          : "Reservation declined."
-      );
+      await api(`/api/v1/board/reservations/${id}/approve`, post());
+      setNotice("Reservation approved. The borrower has been notified.");
       refresh();
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "Could not update reservation.");
     }
   };
 
-  const filtered = reservations.filter((r) => filter === "ALL" || r.status === filter);
-  const currentPage = Math.min(page, Math.max(0, Math.ceil(filtered.length / 50) - 1));
-  const shown = filtered.slice(currentPage * 50, (currentPage + 1) * 50);
-  const confirmHandover = async () => {
-    if (!handoverTarget || handingOver) return;
-    setHandingOver(true);
+  const decline = async () => {
+    if (!declineTarget) return;
+    setDeclining(true);
     try {
-      const result = await api<{ handedOverCount: number }>(
-        `/api/v1/board/reservations/${handoverTarget.id}/handover`,
-        post({ assetIds: Object.values(selectedAssets).flat() })
+      await api(
+        `/api/v1/board/reservations/${declineTarget.id}/decline`,
+        post({ reason: declineReason })
       );
-      setNotice(
-        result.handedOverCount
-          ? "Equipment marked as handed over."
-          : "Equipment was already handed over."
-      );
-      setHandoverTarget(null);
-      await refresh();
+      setNotice("Reservation declined. The borrower has been notified.");
+      setDeclineTarget(null);
+      refresh();
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : "Could not record handover.");
+      setNotice(e instanceof Error ? e.message : "Could not update reservation.");
     } finally {
-      setHandingOver(false);
+      setDeclining(false);
     }
   };
 
+  const filtered = reservations.filter((r) => filter === "ALL" || r.status === filter);
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(filtered.length / 50) - 1));
+  const shown = filtered.slice(currentPage * 50, (currentPage + 1) * 50);
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-6">
       <PageHeading
         eyebrow="BOARD · RESERVATIONS"
         title="Reservation requests"
-        description="Approve equipment quantities for the requested window. Record specific material labels at pickup."
+        description="Approve or decline requests, then scan the borrower's QR at pickup and return."
         action={
           <Button asChild variant="outline" size="sm" className="gap-2">
             <Link to="/board/calendar">
@@ -1768,7 +1752,7 @@ function BoardReservations({ setNotice }: { setNotice: (message: string) => void
             <span
               className={cn(
                 "px-1.5 py-0.2 rounded-full text-[10px]",
-                filter === status ? "bg-white/20 text-white" : "bg-muted text-muted-foreground"
+                filter === status ? "bg-white text-[#070fdd]" : "bg-muted text-muted-foreground"
               )}
             >
               {status === "ALL"
@@ -1887,7 +1871,7 @@ function BoardReservations({ setNotice }: { setNotice: (message: string) => void
                 ))}
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/50">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/50">
                 {r.collectedCount === 0 &&
                 !["BORROWED", "RETURNED", "ACTIVE"].includes(r.status) ? (
                   <Button
@@ -1905,16 +1889,18 @@ function BoardReservations({ setNotice }: { setNotice: (message: string) => void
                 )}
 
                 <div className="flex items-center gap-2">
-                  {r.status === "APPROVED" && r.collectedCount < r.totalQuantity && (
+                  {r.status === "APPROVED" && (
                     <>
                       <Button asChild variant="outline" size="sm" className="gap-1.5">
-                        <Link to={"/board/scan?res=" + r.id}>
+                        <Link to="/board/scan">
                           <QrCode className="w-3.5 h-3.5" />
                           Scan QR
                         </Link>
                       </Button>
-                      <Button size="sm" onClick={() => openAllocation(r)}>
-                        Mark as handed over
+                      <Button size="sm" onClick={() => setHandoverTarget(r)}>
+                        {r.collectedCount > r.returnedCount
+                          ? "Mark as returned"
+                          : "Mark as handed over"}
                       </Button>
                     </>
                   )}
@@ -1923,7 +1909,10 @@ function BoardReservations({ setNotice }: { setNotice: (message: string) => void
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => act(r.id, "decline")}
+                        onClick={() => {
+                          setDeclineReason("");
+                          setDeclineTarget(r);
+                        }}
                         className="text-xs text-destructive hover:bg-destructive/10"
                       >
                         Decline
@@ -1931,7 +1920,7 @@ function BoardReservations({ setNotice }: { setNotice: (message: string) => void
                       <Button
                         variant="default"
                         size="sm"
-                        onClick={() => act(r.id, "approve")}
+                        onClick={() => approve(r.id)}
                         className="text-xs gap-1.5"
                       >
                         <Check className="w-3.5 h-3.5" />
@@ -2029,70 +2018,57 @@ function BoardReservations({ setNotice }: { setNotice: (message: string) => void
       <Dialog
         open={Boolean(handoverTarget)}
         onOpenChange={(open) => {
-          if (!open && !handingOver) setHandoverTarget(null);
+          if (!open) setHandoverTarget(null);
         }}
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Confirm equipment handover</DialogTitle>
+            <DialogTitle>Equipment handover</DialogTitle>
             <DialogDescription>
-              Select the labels of the materials actually given to {handoverTarget?.borrower.name}.
-              You can record a partial pickup.
+              {handoverTarget?.borrower.name} ·{" "}
+              {handoverTarget && fmtWindow(handoverTarget.pickupAt, handoverTarget.returnAt)}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 max-h-[50vh] overflow-y-auto">
-            {handoverTarget?.items.map((item) => {
-              const collected = (item.assignedAssets ?? []).filter((asset) =>
-                ["BORROWED", "RETURNED"].includes(asset.state)
-              ).length;
-              const remaining = item.quantity - collected;
-              if (remaining <= 0) return null;
-              return (
-                <div key={item.lineId} className="space-y-2">
-                  <p className="text-sm font-medium">
-                    {item.name}: {remaining} remaining to collect
-                  </p>
-                  {(candidates.find((line) => line.lineId === item.lineId)?.assets ?? []).map(
-                    (asset) => (
-                      <label key={asset.id} className="flex items-center gap-2 text-sm">
-                        <input
-                          type="checkbox"
-                          disabled={handingOver}
-                          checked={(selectedAssets[item.lineId] ?? []).includes(asset.id)}
-                          onChange={(event) =>
-                            setSelectedAssets((current) => ({
-                              ...current,
-                              [item.lineId]: event.target.checked
-                                ? [...(current[item.lineId] ?? []), asset.id]
-                                : (current[item.lineId] ?? []).filter((id) => id !== asset.id),
-                            }))
-                          }
-                        />
-                        {asset.assetCode}
-                      </label>
-                    )
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Return deadline:{" "}
-            {handoverTarget && fmtWindow(handoverTarget.pickupAt, handoverTarget.returnAt)}
-          </p>
+          {handoverTarget && (
+            <HandoverPanel
+              key={handoverTarget.id}
+              reservation={handoverTarget}
+              onRecorded={() => void refresh()}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(declineTarget)}
+        onOpenChange={(open) => {
+          if (!open && !declining) setDeclineTarget(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Decline this request?</DialogTitle>
+            <DialogDescription>
+              {declineTarget?.borrower.name} will be notified and will see your reason.
+            </DialogDescription>
+          </DialogHeader>
+          <label htmlFor="decline-reason" className="text-sm font-medium">
+            Reason (optional)
+          </label>
+          <textarea
+            id="decline-reason"
+            value={declineReason}
+            maxLength={300}
+            onChange={(e) => setDeclineReason(e.target.value)}
+            placeholder="e.g. The projector is reserved for an event that day."
+            className="w-full min-h-[80px] rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
+          />
           <div className="flex justify-end gap-2">
-            <Button
-              variant="outline"
-              disabled={handingOver}
-              onClick={() => setHandoverTarget(null)}
-            >
+            <Button variant="outline" disabled={declining} onClick={() => setDeclineTarget(null)}>
               Cancel
             </Button>
-            <Button
-              disabled={handingOver || !Object.values(selectedAssets).flat().length}
-              onClick={confirmHandover}
-            >
-              {handingOver ? "Saving…" : "Confirm handover"}
+            <Button variant="destructive" disabled={declining} onClick={decline}>
+              {declining ? "Declining…" : "Decline request"}
             </Button>
           </div>
         </DialogContent>
@@ -2344,7 +2320,7 @@ function BoardInventory({ setNotice }: { setNotice: (message: string) => void })
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 self-end sm:self-center">
+                <div className="flex flex-wrap items-center justify-end gap-2 self-end sm:self-center">
                   <div className="text-right mr-2">
                     <div className="text-xs font-bold text-foreground">
                       {item.assets.filter((a) => a.state === "AVAILABLE").length} /{" "}
@@ -2857,8 +2833,17 @@ function Accounts({ setNotice }: { setNotice: (message: string) => void }) {
 
   const setRole = async (userId: string, role: Role) => {
     try {
-      await api(`/api/v1/board/users/${userId}/role`, patch({ role }));
-      setNotice("User role updated.");
+      const result = await api<{ signedOut: boolean; passwordNeeded: boolean }>(
+        `/api/v1/board/users/${userId}/role`,
+        patch({ role })
+      );
+      setNotice(
+        result.passwordNeeded
+          ? "Role updated and signed out. This account has no password yet: reset its password so they can sign in."
+          : result.signedOut
+            ? "Role updated. They must sign in again."
+            : "User role updated."
+      );
       refresh();
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "Could not update user role.");
@@ -3145,7 +3130,7 @@ function Accounts({ setNotice }: { setNotice: (message: string) => void }) {
       >
         <DialogContent className="max-w-md p-6 bg-card border-border sm:rounded-2xl">
           <DialogHeader>
-            <DialogTitle className="text-emerald-600 flex items-center gap-2">
+            <DialogTitle className="text-[var(--success-text)] flex items-center gap-2">
               <CheckCircle2 className="w-5 h-5" />
               <span>Board Account Provisioned</span>
             </DialogTitle>
@@ -3188,7 +3173,7 @@ function Accounts({ setNotice }: { setNotice: (message: string) => void }) {
                 className="gap-1.5"
               >
                 {copiedCreatedPass ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <Check className="w-3.5 h-3.5 text-[var(--success-text)]" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
@@ -3278,7 +3263,7 @@ function Accounts({ setNotice }: { setNotice: (message: string) => void }) {
                   className="text-xs shrink-0 gap-1.5 h-9"
                 >
                   {copiedResetPass ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <Check className="w-3.5 h-3.5 text-[var(--success-text)]" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}

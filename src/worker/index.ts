@@ -9,6 +9,7 @@ import { schema } from "./database";
 import type { CurrentUser, Env } from "./env";
 import { createAuth, signCookieValue, trustedAuthOrigin } from "./auth";
 import { hashPassword } from "better-auth/crypto";
+import { requestBorrowerCode, verifyBorrowerCode } from "./borrower-code";
 import { requireBoard, requireSuperadmin, requireUser, resolveIdentity } from "./identity";
 import {
   approveReservation,
@@ -17,6 +18,7 @@ import {
   boardDashboard,
   calendarEvents,
   cancelReservation,
+  checkSelection,
   createQrToken,
   createReservation,
   declineReservation,
@@ -30,6 +32,7 @@ import {
   listReservations,
   one,
   randomId,
+  recordHandover,
   refreshReturnNotificationsForUser,
   rescheduleReservation,
   runReservationMaintenance,
@@ -45,6 +48,16 @@ import {
   requestIp,
   sameOrigin,
 } from "./security";
+
+const selectionItems = z
+  .array(
+    z.object({
+      equipmentItemId: z.string().min(1),
+      quantity: z.number().int().positive().max(100),
+    })
+  )
+  .min(1)
+  .max(40);
 
 type Variables = { actor: CurrentUser };
 export const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -147,6 +160,7 @@ app.post("/api/v1/auth/borrower", async (c) => {
       email?: string;
       phone?: string;
       membership?: "IEEE" | "EXTERNAL";
+      code?: string;
     }>()
     .catch(() => null);
   if (
@@ -188,6 +202,17 @@ app.post("/api/v1/auth/borrower", async (c) => {
     if (existing[0].disabledAt) {
       return jsonError(c, 403, "ACCOUNT_DISABLED", "Your account access has been disabled.");
     }
+  }
+
+  // Nothing about an account is read or changed until the emailed code proves ownership.
+  if (body.code === undefined) {
+    await requestBorrowerCode(c.env, email);
+    return c.json({ codeRequired: true });
+  }
+  if (typeof body.code !== "string") return jsonError(c, 400, "INVALID_CODE", "Enter the code.");
+  await verifyBorrowerCode(c.env, email, body.code);
+
+  if (existing.length > 0) {
     userId = existing[0].id;
     await c.env.DB.update(schema.authUsers)
       .set({
@@ -417,6 +442,19 @@ app.get("/api/v1/equipment/:id/availability", async (c) => {
   return c.json({ available: qty > 0 });
 });
 
+app.post("/api/v1/availability", async (c) => {
+  const parsed = z
+    .object({ pickupAt: millisIso, returnAt: millisIso, items: selectionItems })
+    .strict()
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return jsonError(c, 400, "VALIDATION", "Check the selected quantities.");
+  const pickupAt = Date.parse(parsed.data.pickupAt);
+  const returnAt = Date.parse(parsed.data.returnAt);
+  if (pickupAt >= returnAt)
+    return jsonError(c, 400, "INVALID_TIME_RANGE", "Choose a pickup time before the return time.");
+  return c.json(await checkSelection(c.env, pickupAt, returnAt, parsed.data.items));
+});
+
 app.use("/api/v1/reservations", requireUser);
 app.use("/api/v1/reservations/*", requireUser);
 
@@ -426,15 +464,7 @@ const createReservationSchema = z
     pickupAt: millisIso,
     returnAt: millisIso,
     note: z.string().max(500).optional(),
-    items: z
-      .array(
-        z.object({
-          equipmentItemId: z.string().min(1),
-          quantity: z.number().int().positive().max(100),
-        })
-      )
-      .min(1)
-      .max(40),
+    items: selectionItems,
   })
   .strict();
 
@@ -669,6 +699,26 @@ app.post("/api/v1/board/reservations/:id/handover", async (c) => {
   );
 });
 
+app.post("/api/v1/board/reservations/:id/record", async (c) => {
+  const parsed = z
+    .object({
+      operation: z.enum(["GIVE", "RETURN"]),
+      quantities: z.record(z.string(), z.number().int().min(0).max(100)).optional(),
+    })
+    .strict()
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return jsonError(c, 400, "VALIDATION", "Check the quantities.");
+  return c.json(
+    await recordHandover(
+      c.env,
+      c.get("actor"),
+      c.req.param("id"),
+      parsed.data.operation,
+      parsed.data.quantities
+    )
+  );
+});
+
 app.post("/api/v1/board/reservations/:id/approve", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const parsed = z.object({ assignments: assignmentsSchema.optional() }).safeParse(body);
@@ -679,7 +729,14 @@ app.post("/api/v1/board/reservations/:id/approve", async (c) => {
 });
 
 app.post("/api/v1/board/reservations/:id/decline", async (c) => {
-  return c.json(await declineReservation(c.env, c.get("actor"), c.req.param("id")));
+  const parsed = z
+    .object({ reason: z.string().max(300).optional() })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success)
+    return jsonError(c, 400, "VALIDATION", "Keep the reason under 300 characters.");
+  return c.json(
+    await declineReservation(c.env, c.get("actor"), c.req.param("id"), parsed.data.reason)
+  );
 });
 
 app.delete("/api/v1/board/reservations/:id", async (c) => {
@@ -1454,15 +1511,18 @@ app.patch("/api/v1/board/users/:id/role", requireSuperadmin, async (c) => {
       "RESERVATION_CONFLICT",
       "You cannot remove your own superadmin access."
     );
-  await write(c.env, async (tx) => {
+  const result = await write(c.env, async (tx) => {
     const previous = await one<{ role: string }>(tx, "SELECT role FROM user WHERE id=?", [
       targetId,
     ]);
     if (!previous) throw new DomainError(404, "NOT_FOUND", "Account not found.");
+    if (previous.role === parsed.data.role) return { signedOut: false, passwordNeeded: false };
     await tx.execute({
       sql: "UPDATE user SET role=?,updatedAt=? WHERE id=?",
       args: [parsed.data.role, Date.now(), targetId],
     });
+    // A session opened under the old role must not carry the new one.
+    await tx.execute({ sql: "DELETE FROM session WHERE userId=?", args: [targetId] });
     await tx.execute({
       sql: "INSERT INTO audit_events(id,actor_user_id,entity_type,entity_id,action,created_at,data) VALUES(?,?,?,?,?,?,?)",
       args: [
@@ -1475,8 +1535,15 @@ app.patch("/api/v1/board/users/:id/role", requireSuperadmin, async (c) => {
         JSON.stringify({ before: previous.role, after: parsed.data.role }),
       ],
     });
+    // Staff sign in with a password only; a promoted borrower may never have had one.
+    const credential = await one<{ id: string }>(
+      tx,
+      "SELECT id FROM account WHERE userId=? AND providerId='credential' AND password IS NOT NULL LIMIT 1",
+      [targetId]
+    );
+    return { signedOut: true, passwordNeeded: parsed.data.role !== "USER" && !credential };
   });
-  return c.json({ ok: true, role: parsed.data.role });
+  return c.json({ ok: true, role: parsed.data.role, ...result });
 });
 
 app.patch("/api/v1/board/users/:id/access", requireSuperadmin, async (c) => {

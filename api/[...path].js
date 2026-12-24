@@ -557,83 +557,6 @@ async function verifyCookieValue(rawVal, secret) {
 // src/worker/index.ts
 import { hashPassword } from "better-auth/crypto";
 
-// src/worker/identity.ts
-import { createMiddleware } from "hono/factory";
-import { and, eq, gt } from "drizzle-orm";
-async function resolveIdentity(c) {
-  let userId = null;
-  try {
-    const origin = trustedAuthOrigin(c.env, c.req.url, c.req.header("Origin"));
-    const session = await createAuth(c.env, origin).api.getSession({ headers: c.req.raw.headers });
-    userId = session?.user?.id;
-  } catch {
-  }
-  if (!userId) {
-    try {
-      const cookieHeader = c.req.header("Cookie") || "";
-      const tokenMatch = cookieHeader.match(/(?:__Secure-)?better-auth\.session_token=([^;]+)/);
-      if (tokenMatch) {
-        const verifiedToken = await verifyCookieValue(tokenMatch[1], c.env.BETTER_AUTH_SECRET);
-        if (verifiedToken) {
-          const now = /* @__PURE__ */ new Date();
-          const [session] = await c.env.DB.select({
-            userId: schema_exports.authSessions.userId
-          }).from(schema_exports.authSessions).where(
-            and(
-              eq(schema_exports.authSessions.token, verifiedToken),
-              gt(schema_exports.authSessions.expiresAt, now)
-            )
-          ).limit(1);
-          if (session?.userId) {
-            userId = session.userId;
-          }
-        }
-      }
-    } catch {
-    }
-  }
-  if (!userId) return null;
-  const [user] = await c.env.DB.select({
-    id: schema_exports.authUsers.id,
-    name: schema_exports.authUsers.name,
-    email: schema_exports.authUsers.email,
-    role: schema_exports.authUsers.role,
-    disabledAt: schema_exports.authUsers.disabledAt
-  }).from(schema_exports.authUsers).where(eq(schema_exports.authUsers.id, userId)).limit(1);
-  if (!user || user.disabledAt || !["USER", "BOARD", "SUPERADMIN"].includes(user.role)) return null;
-  return { ...user, role: user.role };
-}
-var requireUser = createMiddleware(async (c, next) => {
-  const actor = await resolveIdentity(c);
-  if (!actor)
-    return c.json({ error: { code: "UNAUTHENTICATED", message: "Sign in to continue." } }, 401);
-  if (actor.role !== "USER") {
-    return c.json({ error: { code: "FORBIDDEN", message: "A user account is required." } }, 403);
-  }
-  c.set("actor", actor);
-  await next();
-});
-var requireBoard = createMiddleware(async (c, next) => {
-  const actor = await resolveIdentity(c);
-  if (!actor)
-    return c.json({ error: { code: "UNAUTHENTICATED", message: "Sign in to continue." } }, 401);
-  if (actor.role !== "BOARD" && actor.role !== "SUPERADMIN") {
-    return c.json({ error: { code: "FORBIDDEN", message: "Board access is required." } }, 403);
-  }
-  c.set("actor", actor);
-  await next();
-});
-var requireSuperadmin = createMiddleware(async (c, next) => {
-  const actor = await resolveIdentity(c);
-  if (!actor)
-    return c.json({ error: { code: "UNAUTHENTICATED", message: "Sign in to continue." } }, 401);
-  if (actor.role !== "SUPERADMIN") {
-    return c.json({ error: { code: "FORBIDDEN", message: "Superadmin access is required." } }, 403);
-  }
-  c.set("actor", actor);
-  await next();
-});
-
 // src/worker/domain.ts
 import { DateTime as DateTime2 } from "luxon";
 
@@ -693,7 +616,9 @@ function relevant(row, now) {
     return row.status === "APPROVED" && !Number(row.collected_count) && now < Number(row.pickup_at) + 30 * 6e4 && Number(row.updated_at) <= Number(row.created_at);
   if (row.type === "RETURN_DUE_SOON")
     return row.status === "APPROVED" && borrowed && due > now && due <= now + 60 * 6e4 && row.message.includes(label);
-  if (row.type === "RETURN_OVERDUE")
+  if (row.type === "NEW_RESERVATION") return row.status === "PENDING";
+  if (row.type === "REQUEST_EXPIRED") return row.status === "CANCELLED";
+  if (row.type === "RETURN_OVERDUE" || row.type === "BOARD_RETURN_OVERDUE")
     return row.status === "APPROVED" && borrowed && due <= now && row.message.includes(label);
   if (row.type === "PICKUP_EXPIRED")
     return row.status === "CANCELLED" && !Number(row.collected_count);
@@ -705,6 +630,12 @@ function relevant(row, now) {
     "PICKUP_EXPIRED",
     "RESERVATION_DECLINED"
   ].includes(row.type);
+}
+function link(env, type) {
+  if (!env.APP_ORIGIN) return "";
+  const board = type === "NEW_RESERVATION" || type === "BOARD_RETURN_OVERDUE";
+  const url = new URL(board ? "/board/reservations" : "/app/reservations", env.APP_ORIGIN);
+  return `<p><a href="${escapeHtml(url.href)}">${board ? "Open reservation requests" : "Open my reservations"}</a></p>`;
 }
 async function deliverNotificationEmails(env, now = Date.now(), deadline = Date.now() + 16e3) {
   if (!env.BREVO_API_KEY || !env.BREVO_SENDER_EMAIL) return { sent: 0, skipped: 0, pending: 0 };
@@ -754,7 +685,7 @@ async function deliverNotificationEmails(env, now = Date.now(), deadline = Date.
         env,
         row.user_email,
         row.title,
-        `<p>${escapeHtml(row.message)}</p>`,
+        `<p>${escapeHtml(row.message)}</p>${link(env, row.type)}`,
         claimed,
         Math.min(8e3, deadline - Date.now())
       );
@@ -828,7 +759,10 @@ async function notify(tx, userId, type, title, message, reservationId = null) {
     "RESERVATION_DECLINED",
     "RETURN_DUE_SOON",
     "RETURN_OVERDUE",
-    "PICKUP_EXPIRED"
+    "PICKUP_EXPIRED",
+    "REQUEST_EXPIRED",
+    "NEW_RESERVATION",
+    "BOARD_RETURN_OVERDUE"
   ];
   if (emailEligible.includes(type)) {
     await tx.execute({
@@ -840,10 +774,19 @@ async function notify(tx, userId, type, title, message, reservationId = null) {
 async function notifyBoard(tx, type, title, message, reservationId) {
   const boardUsers = await rows(
     tx,
-    "SELECT id FROM user WHERE role IN ('BOARD','SUPERADMIN')"
+    "SELECT id FROM user WHERE role IN ('BOARD','SUPERADMIN') AND disabled_at IS NULL"
   );
   for (const user of boardUsers) await notify(tx, user.id, type, title, message, reservationId);
 }
+async function describeLines(tx, reservationId) {
+  const lines = await rows(
+    tx,
+    "SELECT e.name,l.quantity FROM reservation_lines l JOIN equipment_items e ON e.id=l.equipment_item_id WHERE l.reservation_id=? ORDER BY e.name",
+    [reservationId]
+  );
+  return lines.map((line) => `${Number(line.quantity)} \xD7 ${line.name}`).join(", ");
+}
+var shortTime = (timestamp) => DateTime2.fromMillis(timestamp, { zone: DISPLAY_TIME_ZONE }).toFormat("ccc, d LLL 'at' HH:mm");
 async function findAvailableAssets(executor, equipmentItemId, pickupAt, returnAt) {
   return rows(
     executor,
@@ -912,17 +855,22 @@ async function assertCanReduceCapacity(tx, equipmentItemId, reductionCount, acti
   );
   const now = Date.now();
   const events = [];
+  let lateUnits = 0;
   for (const loan of loans) {
     const returnAt = Number(loan.return_at);
-    if (returnAt <= now && Number(loan.borrowed) === 0) continue;
-    const held = Math.max(Number(loan.borrowed), Number(loan.quantity) - Number(loan.returned));
+    const borrowed = Number(loan.borrowed);
+    if (returnAt <= now) {
+      lateUnits += borrowed;
+      continue;
+    }
+    const held = Math.max(borrowed, Number(loan.quantity) - Number(loan.returned));
     if (held <= 0) continue;
     events.push({ time: Number(loan.pickup_at), delta: held });
     events.push({ time: returnAt, delta: -held });
   }
   events.sort((a, b) => a.time - b.time || a.delta - b.delta);
-  let used = 0;
-  let peak = 0;
+  let used = lateUnits;
+  let peak = lateUnits;
   for (const event of events) {
     used += event.delta;
     peak = Math.max(peak, used);
@@ -931,7 +879,7 @@ async function assertCanReduceCapacity(tx, equipmentItemId, reductionCount, acti
     throw new DomainError(
       409,
       "RESERVATION_CONFLICT",
-      `Cannot ${actionDescription} because an approved reservation requires ${peak} units during this period and only ${newCapacity} usable units would remain.`
+      `Cannot ${actionDescription} because approved or late loans need ${peak} units at the same time and only ${newCapacity} usable units would remain.`
     );
   }
 }
@@ -965,6 +913,23 @@ async function listCatalogue(env, pickupAt, returnAt) {
         returnAt
       ) > 0
     }))
+  );
+}
+async function checkSelection(env, pickupAt, returnAt, items) {
+  return Promise.all(
+    items.map(async ({ equipmentItemId, quantity }) => {
+      const available = await availableQuantity(
+        env.CLIENT,
+        equipmentItemId,
+        pickupAt,
+        returnAt
+      );
+      return {
+        equipmentItemId,
+        available: quantity <= available,
+        canAddMore: quantity < available
+      };
+    })
   );
 }
 async function finalizeReservationIfFinished(tx, reservationId, now = Date.now()) {
@@ -1049,16 +1014,27 @@ async function expireUncollectedReservationsTx(tx, now, deadline = Infinity) {
       args: [now, now, r.id]
     });
     await releaseUncollectedAssets(tx, r.id, now);
-    await notify(
-      tx,
-      r.requested_by_user_id,
-      "PICKUP_EXPIRED",
-      "Pickup window expired",
-      "Your reservation was cancelled because equipment was not collected within 30 minutes of the scheduled pickup.",
-      r.id
-    );
+    const unanswered = r.status === "PENDING";
+    if (unanswered)
+      await notify(
+        tx,
+        r.requested_by_user_id,
+        "REQUEST_EXPIRED",
+        "Request not answered in time",
+        "The Board did not answer your request before the pickup time, so it was closed. Please send a new request or contact the Board.",
+        r.id
+      );
+    else
+      await notify(
+        tx,
+        r.requested_by_user_id,
+        "PICKUP_EXPIRED",
+        "Pickup window expired",
+        "Your reservation was cancelled because equipment was not collected within 30 minutes of the scheduled pickup.",
+        r.id
+      );
     await auditSystem(tx, "RESERVATION", r.id, "RESERVATION_CANCELLED", {
-      reason: "MISSED_PICKUP_30_MIN",
+      reason: unanswered ? "NO_BOARD_ANSWER" : "MISSED_PICKUP_30_MIN",
       pickupClosedAt: now
     });
     expiredCount++;
@@ -1313,7 +1289,7 @@ async function createReservation(env, actor, input) {
       tx,
       "NEW_RESERVATION",
       "New reservation",
-      `${actor.name} submitted a reservation.`,
+      `${actor.name} requested ${await describeLines(tx, reservationId)}, from ${shortTime(input.pickupAt)} to ${shortTime(input.returnAt)}. Please approve or decline it.`,
       reservationId
     );
   });
@@ -1367,6 +1343,25 @@ async function refreshReturnNotificationsForUser(env, userId, now = Date.now(), 
             loan.id
           );
           created++;
+        }
+        const boardAlerted = await one(
+          tx,
+          "SELECT id FROM notifications WHERE reservation_id=? AND type='BOARD_RETURN_OVERDUE' LIMIT 1",
+          [loan.id]
+        );
+        if (!boardAlerted) {
+          const borrower = await one(
+            tx,
+            "SELECT name,phone FROM user WHERE id=?",
+            [userId]
+          );
+          await notifyBoard(
+            tx,
+            "BOARD_RETURN_OVERDUE",
+            "Equipment not returned",
+            `${borrower?.name ?? "A borrower"}${borrower?.phone ? ` (${borrower.phone})` : ""} has not returned everything. ${Number(loan.borrowed_count)} item(s) were due back ${dueLabel}.`,
+            loan.id
+          );
         }
       }
     }
@@ -1438,7 +1433,8 @@ async function approveReservation(env, actor, reservationId, _assignments) {
   });
   return getReservation(env, reservationId, true);
 }
-async function declineReservation(env, actor, reservationId) {
+async function declineReservation(env, actor, reservationId, reason) {
+  const cleanReason = reason?.trim() || null;
   await write(env, async (tx) => {
     const reservation = await one(
       tx,
@@ -1456,13 +1452,15 @@ async function declineReservation(env, actor, reservationId) {
       sql: "UPDATE reservations SET status='DECLINED',updated_at=? WHERE id=?",
       args: [Date.now(), reservationId]
     });
-    await audit(tx, actor.id, "RESERVATION", reservationId, "RESERVATION_DECLINED");
+    await audit(tx, actor.id, "RESERVATION", reservationId, "RESERVATION_DECLINED", {
+      reason: cleanReason
+    });
     await notify(
       tx,
       reservation.requested_by_user_id,
       "RESERVATION_DECLINED",
       "Reservation declined",
-      "The Board declined your equipment reservation.",
+      "The Board declined your equipment reservation." + (cleanReason ? ` Reason: ${cleanReason}` : ""),
       reservationId
     );
   });
@@ -1753,6 +1751,95 @@ async function handoverReservation(env, actor, reservationId, assetIds = []) {
     );
     return { ok: true, handedOverCount: assetIds.length };
   });
+}
+async function recordHandover(env, actor, reservationId, operation, quantities) {
+  await write(env, async (tx) => {
+    const reservation = await one(
+      tx,
+      "SELECT requested_by_user_id,return_at FROM reservations WHERE id=?",
+      [reservationId]
+    );
+    if (!reservation) throw new DomainError(404, "NOT_FOUND", "Reservation not found.");
+    const lines = await rows(
+      tx,
+      `SELECT l.id,l.equipment_item_id,e.name,l.quantity,
+        (SELECT COUNT(*) FROM reservation_assets ra WHERE ra.reservation_line_id=l.id AND ra.actual_pickup_at IS NOT NULL) AS collected,
+        (SELECT COUNT(*) FROM reservation_assets ra WHERE ra.reservation_line_id=l.id AND ra.state='BORROWED') AS borrowed
+       FROM reservation_lines l JOIN equipment_items e ON e.id=l.equipment_item_id
+       WHERE l.reservation_id=? ORDER BY e.name`,
+      [reservationId]
+    );
+    if (quantities && Object.keys(quantities).some((key) => !lines.some((line) => line.id === key)))
+      throw new DomainError(400, "VALIDATION", "An item is not part of this reservation.");
+    const timestamp = Date.now();
+    const done = [];
+    const left = [];
+    for (const line of lines) {
+      const outstanding = operation === "GIVE" ? Number(line.quantity) - Number(line.collected) : Number(line.borrowed);
+      const count = quantities ? quantities[line.id] ?? 0 : outstanding;
+      if (count > outstanding)
+        throw new DomainError(
+          409,
+          "QUANTITY_REACHED",
+          `Only ${outstanding} \xD7 ${line.name} can be recorded. Refresh and try again.`
+        );
+      if (count < outstanding) left.push(`${outstanding - count} \xD7 ${line.name}`);
+      if (!count) continue;
+      done.push(`${count} \xD7 ${line.name}`);
+      if (operation === "GIVE") {
+        const units = await rows(
+          tx,
+          `SELECT a.id FROM assets a
+            WHERE a.equipment_item_id=? AND a.active=1 AND a.state IN ('AVAILABLE','RESERVED')
+              AND NOT EXISTS (SELECT 1 FROM reservation_assets ra WHERE ra.asset_id=a.id
+                AND (ra.state='BORROWED' OR ra.reservation_id=?))
+            ORDER BY a.asset_code LIMIT ?`,
+          [line.equipment_item_id, reservationId, count]
+        );
+        if (units.length < count)
+          throw new DomainError(
+            409,
+            "ASSET_UNAVAILABLE",
+            `Only ${units.length} \xD7 ${line.name} are in stock right now. Others may not have been returned yet.`
+          );
+        for (const unit of units)
+          await collectMaterial(tx, actor, reservationId, unit.id, timestamp);
+      } else {
+        const units = await rows(
+          tx,
+          "SELECT id,asset_id FROM reservation_assets WHERE reservation_line_id=? AND state='BORROWED' ORDER BY id LIMIT ?",
+          [line.id, count]
+        );
+        for (const unit of units) {
+          await tx.execute({
+            sql: "UPDATE reservation_assets SET state='RETURNED',actual_return_at=?,checked_in_by_user_id=?,updated_at=? WHERE id=? AND state='BORROWED'",
+            args: [timestamp, actor.id, timestamp, unit.id]
+          });
+          await tx.execute({
+            sql: "UPDATE assets SET state='AVAILABLE',last_scan_at=?,updated_at=? WHERE id=? AND state='BORROWED'",
+            args: [timestamp, timestamp, unit.asset_id]
+          });
+          await audit(tx, actor.id, "ASSET", unit.asset_id, "ASSET_RETURNED", { reservationId });
+        }
+      }
+    }
+    if (!done.length)
+      throw new DomainError(
+        409,
+        "NOTHING_TO_RECORD",
+        operation === "GIVE" ? "There is nothing left to give for this reservation." : "There is nothing to return for this reservation."
+      );
+    if (operation === "RETURN") await finalizeReservationIfFinished(tx, reservationId, timestamp);
+    await notify(
+      tx,
+      reservation.requested_by_user_id,
+      operation === "GIVE" ? "ASSET_CHECKED_OUT" : "ASSET_RETURNED",
+      operation === "GIVE" ? "Equipment handed over" : "Equipment returned",
+      operation === "GIVE" ? `You received ${done.join(", ")}. Please return by ${shortTime(Number(reservation.return_at))}.` : `The Board received ${done.join(", ")}.` + (left.length ? ` Still to return: ${left.join(", ")}.` : " Everything is back, thank you."),
+      reservationId
+    );
+  });
+  return getReservation(env, reservationId, true);
 }
 async function scanAsset(env, actor, qrToken, idempotencyKey, reservationId, operation) {
   if (!/^[a-f0-9]{64}$/i.test(qrToken))
@@ -2055,7 +2142,189 @@ async function runReservationMaintenance(env, now = Date.now()) {
   };
 }
 
+// src/worker/borrower-code.ts
+var CODE_LIFETIME_MS = 10 * 6e4;
+var MAX_ATTEMPTS = 5;
+var identifier = (email) => `borrower-code:${email}`;
+var hashBorrowerCode = (email, code, secret) => makeCookieSignature(`borrower-code:${email}:${code}`, secret);
+function createCode() {
+  const limit = 4294e6;
+  let value;
+  do
+    value = crypto.getRandomValues(new Uint32Array(1))[0];
+  while (value >= limit);
+  return String(value % 1e6).padStart(6, "0");
+}
+async function requestBorrowerCode(env, email) {
+  const local = env.ENVIRONMENT === "development" || env.ENVIRONMENT === "test";
+  const canEmail = Boolean(env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL);
+  if (!canEmail && !local)
+    throw new DomainError(
+      503,
+      "EMAIL_NOT_CONFIGURED",
+      "Sign-in emails are not available right now. Please contact the Board."
+    );
+  if (await isRateLimited(env, identifier(email), 5, 15 * 6e4))
+    throw new DomainError(
+      429,
+      "RATE_LIMITED",
+      "Too many codes were requested for this email. Try again in 15 minutes."
+    );
+  const code = createCode();
+  const hash = await hashBorrowerCode(email, code, env.BETTER_AUTH_SECRET);
+  const now = Date.now();
+  await write(env, async (tx) => {
+    await tx.execute({
+      sql: "DELETE FROM verification WHERE identifier=? OR (identifier LIKE 'borrower-code:%' AND expiresAt<?)",
+      args: [identifier(email), now]
+    });
+    await tx.execute({
+      sql: "INSERT INTO verification(id,identifier,value,expiresAt,createdAt,updatedAt) VALUES(?,?,?,?,?,?)",
+      args: [
+        crypto.randomUUID(),
+        identifier(email),
+        JSON.stringify({ hash, attempts: 0 }),
+        now + CODE_LIFETIME_MS,
+        now,
+        now
+      ]
+    });
+  });
+  if (!canEmail) {
+    console.log(`Local sign-in code for ${email}: ${code}`);
+    return;
+  }
+  try {
+    await sendEmail(
+      env,
+      email,
+      `${code} is your IEEE INSAT SB sign-in code`,
+      `<p>Your sign-in code is <strong>${code}</strong>.</p><p>It works once and expires in 10 minutes. If you did not request it, you can ignore this email.</p>`
+    );
+  } catch {
+    throw new DomainError(
+      502,
+      "EMAIL_FAILED",
+      "We could not send the code. Please try again in a moment."
+    );
+  }
+}
+async function verifyBorrowerCode(env, email, code) {
+  const hash = await hashBorrowerCode(email, code.trim(), env.BETTER_AUTH_SECRET);
+  const valid = await write(env, async (tx) => {
+    const record = await one(
+      tx,
+      "SELECT id,value FROM verification WHERE identifier=? AND expiresAt>?",
+      [identifier(email), Date.now()]
+    );
+    if (!record) return false;
+    const stored = JSON.parse(record.value);
+    const matches = stored.hash === hash;
+    if (matches || stored.attempts + 1 >= MAX_ATTEMPTS)
+      await tx.execute({ sql: "DELETE FROM verification WHERE id=?", args: [record.id] });
+    else
+      await tx.execute({
+        sql: "UPDATE verification SET value=?,updatedAt=? WHERE id=?",
+        args: [
+          JSON.stringify({ hash: stored.hash, attempts: stored.attempts + 1 }),
+          Date.now(),
+          record.id
+        ]
+      });
+    return matches;
+  });
+  if (!valid)
+    throw new DomainError(
+      400,
+      "INVALID_CODE",
+      "This code is wrong or has expired. Check it or request a new one."
+    );
+}
+
+// src/worker/identity.ts
+import { createMiddleware } from "hono/factory";
+import { and, eq, gt } from "drizzle-orm";
+async function resolveIdentity(c) {
+  let userId = null;
+  try {
+    const origin = trustedAuthOrigin(c.env, c.req.url, c.req.header("Origin"));
+    const session = await createAuth(c.env, origin).api.getSession({ headers: c.req.raw.headers });
+    userId = session?.user?.id;
+  } catch {
+  }
+  if (!userId) {
+    try {
+      const cookieHeader = c.req.header("Cookie") || "";
+      const tokenMatch = cookieHeader.match(/(?:__Secure-)?better-auth\.session_token=([^;]+)/);
+      if (tokenMatch) {
+        const verifiedToken = await verifyCookieValue(tokenMatch[1], c.env.BETTER_AUTH_SECRET);
+        if (verifiedToken) {
+          const now = /* @__PURE__ */ new Date();
+          const [session] = await c.env.DB.select({
+            userId: schema_exports.authSessions.userId
+          }).from(schema_exports.authSessions).where(
+            and(
+              eq(schema_exports.authSessions.token, verifiedToken),
+              gt(schema_exports.authSessions.expiresAt, now)
+            )
+          ).limit(1);
+          if (session?.userId) {
+            userId = session.userId;
+          }
+        }
+      }
+    } catch {
+    }
+  }
+  if (!userId) return null;
+  const [user] = await c.env.DB.select({
+    id: schema_exports.authUsers.id,
+    name: schema_exports.authUsers.name,
+    email: schema_exports.authUsers.email,
+    role: schema_exports.authUsers.role,
+    disabledAt: schema_exports.authUsers.disabledAt
+  }).from(schema_exports.authUsers).where(eq(schema_exports.authUsers.id, userId)).limit(1);
+  if (!user || user.disabledAt || !["USER", "BOARD", "SUPERADMIN"].includes(user.role)) return null;
+  return { ...user, role: user.role };
+}
+var requireUser = createMiddleware(async (c, next) => {
+  const actor = await resolveIdentity(c);
+  if (!actor)
+    return c.json({ error: { code: "UNAUTHENTICATED", message: "Sign in to continue." } }, 401);
+  if (actor.role !== "USER") {
+    return c.json({ error: { code: "FORBIDDEN", message: "A user account is required." } }, 403);
+  }
+  c.set("actor", actor);
+  await next();
+});
+var requireBoard = createMiddleware(async (c, next) => {
+  const actor = await resolveIdentity(c);
+  if (!actor)
+    return c.json({ error: { code: "UNAUTHENTICATED", message: "Sign in to continue." } }, 401);
+  if (actor.role !== "BOARD" && actor.role !== "SUPERADMIN") {
+    return c.json({ error: { code: "FORBIDDEN", message: "Board access is required." } }, 403);
+  }
+  c.set("actor", actor);
+  await next();
+});
+var requireSuperadmin = createMiddleware(async (c, next) => {
+  const actor = await resolveIdentity(c);
+  if (!actor)
+    return c.json({ error: { code: "UNAUTHENTICATED", message: "Sign in to continue." } }, 401);
+  if (actor.role !== "SUPERADMIN") {
+    return c.json({ error: { code: "FORBIDDEN", message: "Superadmin access is required." } }, 403);
+  }
+  c.set("actor", actor);
+  await next();
+});
+
 // src/worker/index.ts
+var selectionItems = z.array(
+  z.object({
+    equipmentItemId: z.string().min(1),
+    quantity: z.number().int().positive().max(100)
+  })
+).min(1).max(40);
 var app = new Hono();
 var millisIso = z.string().refine(
   (value) => /(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value)),
@@ -2166,6 +2435,14 @@ app.post("/api/v1/auth/borrower", async (c) => {
     if (existing[0].disabledAt) {
       return jsonError(c, 403, "ACCOUNT_DISABLED", "Your account access has been disabled.");
     }
+  }
+  if (body.code === void 0) {
+    await requestBorrowerCode(c.env, email);
+    return c.json({ codeRequired: true });
+  }
+  if (typeof body.code !== "string") return jsonError(c, 400, "INVALID_CODE", "Enter the code.");
+  await verifyBorrowerCode(c.env, email, body.code);
+  if (existing.length > 0) {
     userId = existing[0].id;
     await c.env.DB.update(schema_exports.authUsers).set({
       name,
@@ -2344,6 +2621,15 @@ app.get("/api/v1/equipment/:id/availability", async (c) => {
   );
   return c.json({ available: qty > 0 });
 });
+app.post("/api/v1/availability", async (c) => {
+  const parsed = z.object({ pickupAt: millisIso, returnAt: millisIso, items: selectionItems }).strict().safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return jsonError(c, 400, "VALIDATION", "Check the selected quantities.");
+  const pickupAt = Date.parse(parsed.data.pickupAt);
+  const returnAt = Date.parse(parsed.data.returnAt);
+  if (pickupAt >= returnAt)
+    return jsonError(c, 400, "INVALID_TIME_RANGE", "Choose a pickup time before the return time.");
+  return c.json(await checkSelection(c.env, pickupAt, returnAt, parsed.data.items));
+});
 app.use("/api/v1/reservations", requireUser);
 app.use("/api/v1/reservations/*", requireUser);
 var createReservationSchema = z.object({
@@ -2351,12 +2637,7 @@ var createReservationSchema = z.object({
   pickupAt: millisIso,
   returnAt: millisIso,
   note: z.string().max(500).optional(),
-  items: z.array(
-    z.object({
-      equipmentItemId: z.string().min(1),
-      quantity: z.number().int().positive().max(100)
-    })
-  ).min(1).max(40)
+  items: selectionItems
 }).strict();
 app.get(
   "/api/v1/reservations",
@@ -2539,6 +2820,22 @@ app.post("/api/v1/board/reservations/:id/handover", async (c) => {
     await handoverReservation(c.env, c.get("actor"), c.req.param("id"), parsed.data.assetIds)
   );
 });
+app.post("/api/v1/board/reservations/:id/record", async (c) => {
+  const parsed = z.object({
+    operation: z.enum(["GIVE", "RETURN"]),
+    quantities: z.record(z.string(), z.number().int().min(0).max(100)).optional()
+  }).strict().safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return jsonError(c, 400, "VALIDATION", "Check the quantities.");
+  return c.json(
+    await recordHandover(
+      c.env,
+      c.get("actor"),
+      c.req.param("id"),
+      parsed.data.operation,
+      parsed.data.quantities
+    )
+  );
+});
 app.post("/api/v1/board/reservations/:id/approve", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const parsed = z.object({ assignments: assignmentsSchema.optional() }).safeParse(body);
@@ -2548,7 +2845,12 @@ app.post("/api/v1/board/reservations/:id/approve", async (c) => {
   );
 });
 app.post("/api/v1/board/reservations/:id/decline", async (c) => {
-  return c.json(await declineReservation(c.env, c.get("actor"), c.req.param("id")));
+  const parsed = z.object({ reason: z.string().max(300).optional() }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success)
+    return jsonError(c, 400, "VALIDATION", "Keep the reason under 300 characters.");
+  return c.json(
+    await declineReservation(c.env, c.get("actor"), c.req.param("id"), parsed.data.reason)
+  );
 });
 app.delete("/api/v1/board/reservations/:id", async (c) => {
   const force = c.req.query("force") === "true";
@@ -3211,15 +3513,17 @@ app.patch("/api/v1/board/users/:id/role", requireSuperadmin, async (c) => {
       "RESERVATION_CONFLICT",
       "You cannot remove your own superadmin access."
     );
-  await write(c.env, async (tx) => {
+  const result = await write(c.env, async (tx) => {
     const previous = await one(tx, "SELECT role FROM user WHERE id=?", [
       targetId
     ]);
     if (!previous) throw new DomainError(404, "NOT_FOUND", "Account not found.");
+    if (previous.role === parsed.data.role) return { signedOut: false, passwordNeeded: false };
     await tx.execute({
       sql: "UPDATE user SET role=?,updatedAt=? WHERE id=?",
       args: [parsed.data.role, Date.now(), targetId]
     });
+    await tx.execute({ sql: "DELETE FROM session WHERE userId=?", args: [targetId] });
     await tx.execute({
       sql: "INSERT INTO audit_events(id,actor_user_id,entity_type,entity_id,action,created_at,data) VALUES(?,?,?,?,?,?,?)",
       args: [
@@ -3232,8 +3536,14 @@ app.patch("/api/v1/board/users/:id/role", requireSuperadmin, async (c) => {
         JSON.stringify({ before: previous.role, after: parsed.data.role })
       ]
     });
+    const credential = await one(
+      tx,
+      "SELECT id FROM account WHERE userId=? AND providerId='credential' AND password IS NOT NULL LIMIT 1",
+      [targetId]
+    );
+    return { signedOut: true, passwordNeeded: parsed.data.role !== "USER" && !credential };
   });
-  return c.json({ ok: true, role: parsed.data.role });
+  return c.json({ ok: true, role: parsed.data.role, ...result });
 });
 app.patch("/api/v1/board/users/:id/access", requireSuperadmin, async (c) => {
   const parsed = z.object({ enabled: z.boolean() }).strict().safeParse(await c.req.json().catch(() => null));

@@ -1,72 +1,42 @@
-import React from "react";
+import type { ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
+import { Globe } from "@/components/shared/Globe";
 import { cn } from "@/lib/utils";
-import { LucideIcon } from "lucide-react";
 
-export interface MetricProps {
-  label: string;
-  value: string | number;
-  description?: string;
-  icon?: LucideIcon;
-  variant?: "default" | "warning" | "danger" | "success" | "secondary";
-  className?: string;
+/** The "in numbers" panel from the branch site. */
+export function MetricPanel({ children }: { children: ReactNode }) {
+  return (
+    <section
+      aria-label="Today in numbers"
+      className="relative overflow-hidden rounded-2xl bg-gradient-mesh p-3 sm:p-5 text-white shadow-elevation"
+    >
+      <Globe className="absolute -right-8 -top-10 w-64 text-white/25" />
+      <div className="relative grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">{children}</div>
+    </section>
+  );
 }
 
-export const Metric: React.FC<MetricProps> = ({
+export function Metric({
   label,
   value,
   description,
   icon: Icon,
-  variant = "default",
-  className,
-}) => {
-  const variantStyles = {
-    default: {
-      container: "border-border bg-card",
-      text: "text-foreground",
-      icon: "text-primary",
-    },
-    warning: {
-      container: "border-amber-500/30 bg-amber-500/5",
-      text: "text-amber-600",
-      icon: "text-amber-500",
-    },
-    danger: {
-      container: "border-destructive/30 bg-destructive/5",
-      text: "text-destructive",
-      icon: "text-destructive",
-    },
-    success: {
-      container: "border-emerald-500/30 bg-emerald-500/5",
-      text: "text-[var(--success)]",
-      icon: "text-[var(--success)]",
-    },
-    secondary: {
-      container: "border-secondary/30 bg-secondary/5",
-      text: "text-secondary",
-      icon: "text-secondary",
-    },
-  };
-
-  const style = variantStyles[variant];
-
+  alert = false,
+}: {
+  label: string;
+  value: string | number;
+  description: string;
+  icon: LucideIcon;
+  alert?: boolean;
+}) {
   return (
-    <div
-      className={cn(
-        "p-4 rounded-xl border space-y-1 shadow-sm transition-all",
-        style.container,
-        className
-      )}
-    >
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase text-muted-foreground tracking-wider">
-          {label}
-        </span>
-        {Icon && <Icon className={cn("w-4 h-4", style.icon)} />}
+    <div className={cn("rounded-xl p-3 sm:p-4", alert && "bg-white text-[#b01232]")}>
+      <div className="flex items-center gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-wider">
+        <Icon className="w-4 h-4 shrink-0" />
+        <span>{label}</span>
       </div>
-      <div className={cn("text-2xl font-bold tracking-tight", style.text)}>{value}</div>
-      {description && (
-        <p className="text-[11px] text-muted-foreground leading-tight">{description}</p>
-      )}
+      <div className="mt-1 font-display text-4xl sm:text-5xl font-bold tracking-tight">{value}</div>
+      <p className={cn("mt-1 text-xs", !alert && "text-white/85")}>{description}</p>
     </div>
   );
-};
+}

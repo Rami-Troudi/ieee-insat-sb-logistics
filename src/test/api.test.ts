@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { reconcileExpiredReservations } from "../worker/domain";
 import { app } from "../worker/index";
 import { createDatabase } from "../worker/database";
+import { signInBorrower } from "./borrower-sign-in";
 import type { Env, UserRole } from "../worker/env";
 
 const origin = "https://app.test";
@@ -127,13 +128,13 @@ describe("reservation API against a real libSQL database", () => {
     ).toHaveLength(0);
   });
 
-  it("authenticates borrowers passwordlessly and establishes session", async () => {
+  it("authenticates borrowers with an emailed code and establishes session", async () => {
     const profile = {
       name: "New Borrower",
       email: "new@example.test",
       phone: "+216 12 345 678",
     };
-    const signup = await request("/api/v1/auth/borrower", sendJson(profile));
+    const signup = await signInBorrower(env, request, profile);
     expect(signup.status).toBe(200);
     expect(signup.headers.get("set-cookie")).toContain("session_token");
     const json = await signup.json();
@@ -141,10 +142,10 @@ describe("reservation API against a real libSQL database", () => {
     expect(json.user.role).toBe("USER");
 
     // Re-authenticating with same email returns existing user
-    const existing = await request(
-      "/api/v1/auth/borrower",
-      sendJson({ name: "Updated Name", email: profile.email })
-    );
+    const existing = await signInBorrower(env, request, {
+      name: "Updated Name",
+      email: profile.email,
+    });
     expect(existing.status).toBe(200);
     expect(existing.headers.get("set-cookie")).toContain("session_token");
 
@@ -156,10 +157,10 @@ describe("reservation API against a real libSQL database", () => {
     expect(hashes.rows.length).toBe(0);
 
     // Existing USER email -> borrower auth works and creates session
-    const userAuth = await request(
-      "/api/v1/auth/borrower",
-      sendJson({ name: "Existing Member", email: "member@example.test" })
-    );
+    const userAuth = await signInBorrower(env, request, {
+      name: "Existing Member",
+      email: "member@example.test",
+    });
     expect(userAuth.status).toBe(200);
     expect(userAuth.headers.get("set-cookie")).toContain("session_token");
 

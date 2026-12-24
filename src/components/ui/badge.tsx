@@ -11,16 +11,18 @@ const badgeVariants = cva(
         secondary: "border-transparent bg-secondary text-secondary-foreground",
         destructive: "border-transparent bg-destructive text-destructive-foreground",
         outline: "text-foreground border-border bg-card",
-        success: "border-[#b3e6c9] bg-[#e6f6ed] text-[#00843d]",
-        warning: "border-amber-300 bg-amber-50 text-amber-800",
-        danger: "border-[#f2b3c1] bg-[#fbe6eb] text-[#ba0c2f]",
-        info: "border-[#b3d7ec] bg-[#e6f2f8] text-[#00629b]",
+        success: "border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]",
+        warning: "border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]",
+        danger: "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-text)]",
+        info: "border-[var(--info-border)] bg-[var(--info-bg)] text-[var(--info-text)]",
         // Semantic IEEE Reservation States
-        pending: "border-[#d9e2e8] bg-[#eef3f6] text-[#667085]",
-        approved: "border-[#b3d7ec] bg-[#e6f2f8] text-[#00629b]",
-        borrowed: "border-[#e6bce6] bg-[#f7e8f7] text-[#981d97]",
-        returned: "border-[#b3e6c9] bg-[#e6f6ed] text-[#00843d]",
-        overdue: "border-[#f2b3c1] bg-[#fbe6eb] text-[#ba0c2f]",
+        pending: "border-[var(--neutral-border)] bg-[var(--neutral-bg)] text-[var(--neutral-text)]",
+        approved: "border-[var(--info-border)] bg-[var(--info-bg)] text-[var(--info-text)]",
+        borrowed:
+          "border-[var(--borrowed-border)] bg-[var(--borrowed-bg)] text-[var(--borrowed-text)]",
+        returned:
+          "border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]",
+        overdue: "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-text)]",
       },
     },
     defaultVariants: {

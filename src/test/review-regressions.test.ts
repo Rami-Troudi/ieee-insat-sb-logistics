@@ -11,6 +11,7 @@ import {
 import { isAllowedOrigin } from "../worker/auth";
 import { app } from "../worker/index";
 import { createDatabase } from "../worker/database";
+import { signInBorrower } from "./borrower-sign-in";
 import type { Env, UserRole } from "../worker/env";
 
 const origin = "https://app.test";
@@ -180,13 +181,10 @@ describe("review regressions", () => {
     expect(superadminResponse.status).toBe(403);
   });
   it("Regression: existing USER email borrower auth works", async () => {
-    const response = await request(
-      "/api/v1/auth/borrower",
-      sendJson({
-        name: "Updated Member Name",
-        email: "member@example.test",
-      })
-    );
+    const response = await signInBorrower(env, request, {
+      name: "Updated Member Name",
+      email: "member@example.test",
+    });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { user: { email: string; name: string } };
     expect(body.user.email).toBe("member@example.test");
@@ -725,10 +723,9 @@ describe("additional safety and database coverage", () => {
       (await request("/api/v1/auth/borrower", sendJson({ ...profile, phone: "1".repeat(51) })))
         .status
     ).toBe(400);
-    expect(
-      (await request("/api/v1/auth/borrower", sendJson({ ...profile, phone: "+21612345678" })))
-        .status
-    ).toBe(200);
+    expect((await signInBorrower(env, request, { ...profile, phone: "+21612345678" })).status).toBe(
+      200
+    );
     expect(
       (await client.execute("SELECT membership,phone FROM user WHERE email='profile@example.test'"))
         .rows[0]
@@ -1047,7 +1044,8 @@ describe("approved October review corrections", () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("", { status: 201 }));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      expect((await deliverNotificationEmails(env)).skipped).toBe(2);
+      // The Board request, the approval and the overdue notice are all obsolete.
+      expect((await deliverNotificationEmails(env)).skipped).toBe(3);
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
@@ -1090,18 +1088,30 @@ describe("approved October review corrections", () => {
       vi.unstubAllGlobals();
     }
   });
-  it("keeps the excluded session promotion behavior unchanged", async () => {
+  it("signs an account out when its role changes, but not when it stays the same", async () => {
     const admin = await seedUser("promotion-admin", "SUPERADMIN");
-    expect(
-      (
-        await request(
-          "/api/v1/board/users/member/role",
-          { ...sendJson({ role: "SUPERADMIN" }), method: "PATCH" },
-          admin
-        )
-      ).status
-    ).toBe(200);
-    expect((await request("/api/v1/board/users", {}, memberCookie)).status).toBe(200);
+    const setRole = (role: string) =>
+      request("/api/v1/board/users/member/role", { ...sendJson({ role }), method: "PATCH" }, admin);
+    const sessions = async () =>
+      (await client.execute("SELECT COUNT(*) AS count FROM session WHERE userId='member'")).rows[0]
+        .count;
+
+    expect(await (await setRole("USER")).json()).toMatchObject({ signedOut: false });
+    expect(await sessions()).toBe(1);
+
+    // A promoted borrower has no password yet, and staff cannot use borrower sign-in.
+    expect(await (await setRole("SUPERADMIN")).json()).toMatchObject({
+      signedOut: true,
+      passwordNeeded: true,
+    });
+    expect(await sessions()).toBe(0);
+    expect((await request("/api/v1/board/users", {}, memberCookie)).status).toBe(401);
+    expect((await request("/api/v1/board/users", {}, admin)).status).toBe(200);
+
+    expect(await (await setRole("USER")).json()).toMatchObject({
+      signedOut: true,
+      passwordNeeded: false,
+    });
   });
   it("keeps automatic second-scan returns and inferred cross-reservation returns unchanged", async () => {
     const a = await createLoan();

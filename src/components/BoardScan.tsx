@@ -1,18 +1,23 @@
 import { useState, useRef, useEffect, useCallback, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeft, QrCode, CheckCircle2, XCircle } from "lucide-react";
+import { ArrowLeft, QrCode, XCircle } from "lucide-react";
 import type { ReservationDTO as Reservation } from "@/shared/contracts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
-import { api, post } from "@/lib/api";
-import { fmtDay, fmtTime, titleCase } from "@/lib/format";
+import { HandoverPanel } from "@/components/HandoverPanel";
+import { api } from "@/lib/api";
+import { fmtWindow, titleCase } from "@/lib/format";
+const ITEM_LABEL_MESSAGE =
+  "This is not a reservation QR. Ask the borrower to open My Reservations and show their handover QR.";
+
+function readReservationId(value: string) {
+  try {
+    return new URL(value.trim(), window.location.origin).searchParams.get("res");
+  } catch {
+    return null;
+  }
+}
+
 export default function BoardScan({
   initialToken,
   setNotice,
@@ -22,10 +27,12 @@ export default function BoardScan({
 }) {
   const [token, setToken] = useState(initialToken);
   const [reservation, setReservation] = useState<Reservation | null>(null);
+  const reservationRef = useRef(reservation);
+  reservationRef.current = reservation;
   const openReservation = useCallback(async (id: string) => {
     const detail = await api<Reservation>(`/api/v1/board/reservations/${encodeURIComponent(id)}`);
-    if (!["APPROVED", "COMPLETED", "CANCELLED"].includes(detail.status))
-      throw new Error("This reservation has not been approved.");
+    if (detail.status === "PENDING") throw new Error("This reservation has not been approved yet.");
+    if (detail.status === "DECLINED") throw new Error("This reservation was declined.");
     setReservation(detail);
   }, []);
   useEffect(() => {
@@ -35,35 +42,11 @@ export default function BoardScan({
   const [busy, setBusy] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [scanError, setScanError] = useState<{ title: string; message: string } | null>(null);
-  const [result, setResult] = useState<{
-    operation: string;
-    assetName: string;
-    assetCode: string;
-    borrowerName?: string;
-    returnAt?: string;
-  } | null>(null);
-  const [selectionPrompt, setSelectionPrompt] = useState<{
-    qrToken: string;
-    assetName: string;
-    assetCode: string;
-    reservations: Array<{
-      id: string;
-      borrowerName: string;
-      chapterName?: string | null;
-      pickupAt: string;
-      returnAt: string;
-      quantity: number;
-      uncollectedCount: number;
-    }>;
-  } | null>(null);
-
   const video = useRef<HTMLVideoElement>(null);
   const controls = useRef<{ stop: () => void } | null>(null);
   const reader = useRef<import("@zxing/browser").BrowserQRCodeReader | null>(null);
   const isScanningRef = useRef(false);
   const lastScannedRef = useRef<{ code: string; time: number } | null>(null);
-  const selectionPromptRef = useRef(selectionPrompt);
-  selectionPromptRef.current = selectionPrompt;
 
   const stop = () => {
     controls.current?.stop();
@@ -73,93 +56,27 @@ export default function BoardScan({
   };
   useEffect(() => () => stop(), []);
 
-  const executeScan = async (rawCode: string, explicitReservationId?: string) => {
+  const executeScan = async (rawCode: string) => {
     setBusy(true);
-    setResult(null);
     setScanError(null);
-    const value = rawCode.match(/[a-f0-9]{64}/i)?.[0] ?? rawCode.trim();
     try {
-      let reservationId: string | null = null;
-      try {
-        reservationId = new URL(rawCode.trim(), window.location.origin).searchParams.get("res");
-      } catch {
-        /* A raw material token is also accepted. */
-      }
-      if (reservationId) {
+      const reservationId = readReservationId(rawCode);
+      if (!reservationId) throw new Error(ITEM_LABEL_MESSAGE);
+      if (reservationId !== reservationRef.current?.id) {
         await openReservation(reservationId);
         setToken("");
-        setNotice("Reservation opened. Scan equipment to record borrow or return.");
-        setTimeout(() => {
-          isScanningRef.current = false;
-        }, 1500);
-        return;
       }
-      const targetReservationId = explicitReservationId ?? reservation?.id;
-      const scanned = await api<
-        | {
-            operation: string;
-            assetName: string;
-            assetCode: string;
-            borrowerName?: string;
-            returnAt?: string;
-            code?: undefined;
-          }
-        | {
-            code: "RESERVATION_SELECTION_REQUIRED";
-            assetName: string;
-            assetCode: string;
-            reservations: Array<{
-              id: string;
-              borrowerName: string;
-              chapterName?: string | null;
-              pickupAt: string;
-              returnAt: string;
-              quantity: number;
-              uncollectedCount: number;
-            }>;
-            operation?: undefined;
-          }
-      >("/api/v1/board/scan", {
-        ...post({
-          qrToken: value,
-          ...(targetReservationId ? { reservationId: targetReservationId } : {}),
-        }),
-        headers: { "Idempotency-Key": crypto.randomUUID() },
+      stop();
+    } catch (e) {
+      setScanError({
+        title: "Scan not accepted",
+        message: e instanceof Error ? e.message : "Scan could not be processed.",
       });
-
-      if (scanned && scanned.code === "RESERVATION_SELECTION_REQUIRED") {
-        setSelectionPrompt({
-          qrToken: value,
-          assetName: scanned.assetName,
-          assetCode: scanned.assetCode,
-          reservations: scanned.reservations,
-        });
-        return;
-      }
-
-      setResult(scanned);
-      setToken("");
-      if (reservation)
-        setReservation(await api<Reservation>(`/api/v1/board/reservations/${reservation.id}`));
-      setNotice(
-        scanned?.operation === "RETURNED"
-          ? `${scanned.assetName} #${scanned.assetCode} returned to the desk.`
-          : `${scanned.assetName} #${scanned.assetCode} checked out to ${scanned.borrowerName || "borrower"}.`
-      );
+    } finally {
+      setBusy(false);
       setTimeout(() => {
         isScanningRef.current = false;
       }, 1500);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "Scan could not be processed.";
-      setScanError({
-        title: msg.includes("cooldown") ? "Scan cooldown active" : "Handover rejected",
-        message: msg,
-      });
-      setTimeout(() => {
-        isScanningRef.current = false;
-      }, 2000);
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -178,11 +95,9 @@ export default function BoardScan({
         video.current,
         (decoded) => {
           if (!decoded) return;
-          if (isScanningRef.current || selectionPromptRef.current) return;
+          if (isScanningRef.current) return;
 
-          const text = decoded.getText();
-          const matched = text.match(/(?:^|\/)([a-f0-9]{64})(?:\?.*)?$/i);
-          const code = matched?.[1] ?? text;
+          const code = decoded.getText();
 
           const now = Date.now();
           if (
@@ -202,7 +117,7 @@ export default function BoardScan({
       setCameraActive(true);
     } catch (e) {
       setNotice(
-        e instanceof Error ? e.message : "Camera is unavailable. Use manual token entry below."
+        e instanceof Error ? e.message : "Camera is unavailable. Paste the reservation link below."
       );
     }
   };
@@ -221,9 +136,9 @@ export default function BoardScan({
           <div className="text-[11px] font-bold uppercase tracking-wider text-primary mb-1">
             BOARD · HANDOVER
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">Scan equipment</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">Scan reservation</h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Scan an equipment QR to record its checkout or return.
+            Scan the borrower's QR once to give or take back their equipment.
           </p>
         </div>
         <Button asChild variant="outline" size="sm" className="gap-1.5">
@@ -234,55 +149,35 @@ export default function BoardScan({
         </Button>
       </div>
 
-      {/* Section 21: Scanner Visual Identity (Base Navy #002855, Viewfinder Cyan #00B5E2) */}
       {reservation && (
-        <section className="rounded-xl border border-border bg-card p-4 space-y-3">
-          <h2 className="font-semibold">
-            {reservation.borrower.name} · {titleCase(reservation.derivedStatus)}
-          </h2>
-          <p className="text-sm">
-            {reservation.collectedCount}/{reservation.totalQuantity} collected ·{" "}
-            {reservation.returnedCount}/{reservation.totalQuantity} returned
-          </p>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => setReservation(null)}
-            >
-              Close reservation
+        <section className="rounded-xl border border-border bg-card p-4 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="font-semibold">
+                {reservation.borrower.name} · {titleCase(reservation.derivedStatus)}
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                {fmtWindow(reservation.pickupAt, reservation.returnAt)}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {reservation.collectedCount}/{reservation.totalQuantity} collected ·{" "}
+                {reservation.returnedCount}/{reservation.totalQuantity} returned
+              </p>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => setReservation(null)}>
+              Close
             </Button>
           </div>
-          <ul className="text-sm space-y-1">
-            {reservation.items.map((item) => (
-              <li key={item.lineId}>
-                {item.quantity} × {item.name} ·{" "}
-                {
-                  (item.assignedAssets ?? []).filter((asset) =>
-                    ["BORROWED", "RETURNED"].includes(asset.state)
-                  ).length
-                }{" "}
-                collected
-              </li>
-            ))}
-            {reservation.items.flatMap((item) =>
-              (item.assignedAssets ?? []).map((asset) => (
-                <li key={asset.id}>
-                  {item.name} · {asset.assetCode} · {titleCase(asset.state)}
-                </li>
-              ))
-            )}
-          </ul>
-          <p className="text-xs text-muted-foreground">
-            Scan equipment QR to record checkout or return. All materials must be returned before
-            the reservation is completed.
-          </p>
+          <HandoverPanel
+            key={reservation.id}
+            reservation={reservation}
+            onRecorded={setReservation}
+          />
         </section>
       )}
-      <div className="rounded-2xl bg-[#002855] text-white p-6 shadow-elevation space-y-5 border border-[#003B7A]">
+      <div className="rounded-2xl bg-brand-navy text-white p-6 shadow-elevation space-y-5 border border-white/10">
         {/* Camera Viewport with Dominant Viewfinder */}
-        <div className="relative aspect-video w-full rounded-xl bg-black/80 overflow-hidden flex items-center justify-center border-2 border-[#00B5E2]/40">
+        <div className="relative aspect-video w-full rounded-xl bg-black/80 overflow-hidden flex items-center justify-center border-2 border-white/20">
           <video
             ref={video}
             muted
@@ -291,21 +186,21 @@ export default function BoardScan({
             aria-label="QR scanner preview"
           />
 
-          {/* Cyan Scanner Frame Reticle */}
+          {/* Scanner Frame Reticle */}
           <div className="absolute inset-8 sm:inset-12 pointer-events-none flex flex-col justify-between">
             <div className="flex justify-between">
-              <span className="w-6 h-6 border-t-2 border-l-2 border-[#00B5E2]" />
-              <span className="w-6 h-6 border-t-2 border-r-2 border-[#00B5E2]" />
+              <span className="w-6 h-6 border-t-2 border-l-2 border-brand-periwinkle" />
+              <span className="w-6 h-6 border-t-2 border-r-2 border-brand-periwinkle" />
             </div>
             {!cameraActive && (
               <div className="text-center space-y-1">
-                <QrCode className="w-10 h-10 text-[#00B5E2] mx-auto animate-pulse" />
+                <QrCode className="w-10 h-10 text-brand-periwinkle mx-auto animate-pulse" />
                 <p className="text-xs text-white/90 font-medium">Keep QR code inside frame</p>
               </div>
             )}
             <div className="flex justify-between">
-              <span className="w-6 h-6 border-b-2 border-l-2 border-[#00B5E2]" />
-              <span className="w-6 h-6 border-b-2 border-r-2 border-[#00B5E2]" />
+              <span className="w-6 h-6 border-b-2 border-l-2 border-brand-periwinkle" />
+              <span className="w-6 h-6 border-b-2 border-r-2 border-brand-periwinkle" />
             </div>
           </div>
         </div>
@@ -328,8 +223,8 @@ export default function BoardScan({
           <Input
             value={token}
             onChange={(e) => setToken(e.target.value)}
-            placeholder="Paste reservation QR URL or material QR token..."
-            className="font-mono text-xs flex-1 bg-white/10 text-white placeholder:text-white/50 border-white/20 focus-visible:ring-[#00B5E2]"
+            placeholder="Paste the reservation QR link..."
+            className="font-mono text-xs flex-1 bg-white/10 text-white placeholder:text-white/50 border-white/20 focus-visible:ring-brand-periwinkle"
           />
           <Button
             type="submit"
@@ -338,36 +233,9 @@ export default function BoardScan({
             disabled={busy || !token.trim()}
             className="shrink-0"
           >
-            {busy ? "Processing…" : "Record Handover"}
+            {busy ? "Opening…" : "Open reservation"}
           </Button>
         </form>
-
-        {/* Section 22: Scanner Success State */}
-        {result && (
-          <div className="p-4 rounded-xl border border-emerald-400/40 bg-emerald-950/80 text-white space-y-2 animate-in fade-in duration-200 shadow-sm">
-            <div className="flex items-center gap-2 font-bold text-sm text-emerald-300">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-              <span>✓ {result.operation === "RETURNED" ? "Returned" : "Checked out"}</span>
-            </div>
-            <div className="text-xs space-y-0.5 pl-7">
-              <p className="font-semibold text-white">
-                {result.assetName} #{result.assetCode}
-              </p>
-              {result.operation === "RETURNED" ? (
-                <p className="text-emerald-300">is available again</p>
-              ) : (
-                <>
-                  {result.borrowerName && <p className="text-white/80">{result.borrowerName}</p>}
-                  {result.returnAt && (
-                    <p className="text-emerald-300">
-                      Return: {fmtDay(result.returnAt)} · {fmtTime(result.returnAt)}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        )}
 
         {/* Section 23: Reusable Scanner Error State */}
         {scanError && (
@@ -380,70 +248,6 @@ export default function BoardScan({
           </div>
         )}
       </div>
-
-      {/* Disambiguation Dialog when multiple reservations match */}
-      <Dialog
-        open={Boolean(selectionPrompt)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setSelectionPrompt(null);
-            setTimeout(() => {
-              isScanningRef.current = false;
-            }, 500);
-          }
-        }}
-      >
-        <DialogContent className="max-w-md p-6 bg-card border-border sm:rounded-2xl space-y-4">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold">Select Eligible Reservation</DialogTitle>
-            <DialogDescription className="text-xs">
-              Multiple approved reservations qualify for {selectionPrompt?.assetName} #
-              {selectionPrompt?.assetCode}. Select which reservation to allocate this asset to:
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2">
-            {selectionPrompt?.reservations.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => {
-                  const pendingToken = selectionPrompt.qrToken;
-                  setSelectionPrompt(null);
-                  void executeScan(pendingToken, r.id);
-                }}
-                className="w-full text-left p-3 rounded-xl border border-border hover:border-primary/50 hover:bg-surface-subtle transition-all space-y-1"
-              >
-                <div className="flex items-center justify-between font-semibold text-xs text-foreground">
-                  <span>
-                    {r.chapterName ? `${r.chapterName} — ` : ""}
-                    {r.borrowerName}
-                  </span>
-                  <span className="text-[11px] text-primary">
-                    {r.uncollectedCount} {r.uncollectedCount === 1 ? "unit" : "units"} remaining
-                  </span>
-                </div>
-                <div className="text-[11px] text-muted-foreground">
-                  Return {fmtTime(r.returnAt)}
-                </div>
-              </button>
-            ))}
-          </div>
-          <div className="flex justify-end pt-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setSelectionPrompt(null);
-                setTimeout(() => {
-                  isScanningRef.current = false;
-                }, 500);
-              }}
-            >
-              Cancel
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

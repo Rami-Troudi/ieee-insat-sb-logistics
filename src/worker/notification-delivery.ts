@@ -41,7 +41,9 @@ function relevant(row: Delivery, now: number) {
       due <= now + 60 * 60_000 &&
       row.message.includes(label)
     );
-  if (row.type === "RETURN_OVERDUE")
+  if (row.type === "NEW_RESERVATION") return row.status === "PENDING";
+  if (row.type === "REQUEST_EXPIRED") return row.status === "CANCELLED";
+  if (row.type === "RETURN_OVERDUE" || row.type === "BOARD_RETURN_OVERDUE")
     return row.status === "APPROVED" && borrowed && due <= now && row.message.includes(label);
   if (row.type === "PICKUP_EXPIRED")
     return row.status === "CANCELLED" && !Number(row.collected_count);
@@ -53,6 +55,13 @@ function relevant(row: Delivery, now: number) {
     "PICKUP_EXPIRED",
     "RESERVATION_DECLINED",
   ].includes(row.type);
+}
+
+function link(env: Env, type: string) {
+  if (!env.APP_ORIGIN) return "";
+  const board = type === "NEW_RESERVATION" || type === "BOARD_RETURN_OVERDUE";
+  const url = new URL(board ? "/board/reservations" : "/app/reservations", env.APP_ORIGIN);
+  return `<p><a href="${escapeHtml(url.href)}">${board ? "Open reservation requests" : "Open my reservations"}</a></p>`;
 }
 
 export async function deliverNotificationEmails(
@@ -113,7 +122,7 @@ export async function deliverNotificationEmails(
         env,
         row.user_email!,
         row.title,
-        `<p>${escapeHtml(row.message)}</p>`,
+        `<p>${escapeHtml(row.message)}</p>${link(env, row.type)}`,
         claimed,
         Math.min(8000, deadline - Date.now())
       );
