@@ -111,6 +111,9 @@ test("catalogue errors are recoverable and invalid dates clear stale results", a
   await page.unroute("**/api/v1/catalogue?**");
   await page.reload();
   await expect(page.getByText("E2E Digital Multimeter", { exact: true })).toBeVisible();
-  await page.getByLabel("Return", { exact: true }).fill("2020-01-01T10:00");
+  // The page stayed open until after the chosen pickup.
+  await page.clock.setFixedTime(Date.now() + 5 * 86_400_000);
+  await page.getByRole("button", { name: "1 week" }).click();
+  await expect(page.getByText("The pickup time has passed. Choose a later one.")).toBeVisible();
   await expect(page.getByText("E2E Digital Multimeter", { exact: true })).not.toBeVisible();
 });

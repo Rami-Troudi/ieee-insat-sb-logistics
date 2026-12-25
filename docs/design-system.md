@@ -81,6 +81,7 @@ Movement shows what is happening; it never makes anyone wait. Everything below s
 ## Messages, forms and navigation
 
 - `setNotice(text)` confirms and leaves after five seconds. `setNotice(text, "error")` stays until it is dismissed or the page changes, so use it in every `catch`.
+- Choose dates with `DateTimeField`, never the browser's own date box. It offers quarter hours in Tunis time and refuses times before `after`.
 - A wrong field says so under itself: `aria-invalid`, `aria-describedby`, and the message disappears once it is corrected.
 - A dialog with a form does not close when someone taps beside it. Closing any dialog returns the focus to what opened it.
 - The account form keeps what was typed for ten minutes in the tab (`src/lib/account-draft.ts`), never the code, because people leave it to read their mail.

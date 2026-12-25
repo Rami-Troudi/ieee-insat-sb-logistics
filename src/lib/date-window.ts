@@ -1,10 +1,18 @@
 import { DateTime } from "luxon";
 
 export const TUNIS = "Africa/Tunis";
-/** The value format of a `datetime-local` input, read as Tunis time. */
+/** How a chosen date and time is kept in the page: Tunis time, without a zone. */
 export const DATE_INPUT = "yyyy-LL-dd'T'HH:mm";
 export const parseDateInput = (value: string) =>
   DateTime.fromFormat(value, DATE_INPUT, { zone: TUNIS });
+
+/** The date picker offers quarter hours; this is the first one after `time`. */
+export function firstChoiceAfter(time: DateTime) {
+  const quarter = 15 * 60_000;
+  return DateTime.fromMillis((Math.floor(time.toMillis() / quarter) + 1) * quarter, {
+    zone: TUNIS,
+  });
+}
 
 export function dateWindowError(start: string, end: string) {
   const from = parseDateInput(start);

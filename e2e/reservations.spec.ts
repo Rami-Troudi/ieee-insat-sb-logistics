@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { CODE, setKnownCode } from "./helpers";
+import { CODE, chooseDate, setKnownCode } from "./helpers";
 import { SESSIONS_PATH } from "./environment";
 
 const sessions = JSON.parse(await readFile(SESSIONS_PATH, "utf8")) as {
@@ -108,8 +108,8 @@ test("guest signs in with an emailed code and the layout works at a narrow viewp
 test("the + button stops at the available quantity without showing the stock", async ({ page }) => {
   await signIn(page, sessions.memberCookie);
   await page.goto("/app/equipment");
-  await page.getByLabel("Pick up", { exact: true }).fill("2031-03-03T09:00");
-  await page.getByLabel("Return", { exact: true }).fill("2031-03-03T12:00");
+  await chooseDate(page, "Pick up", "2031-03-03T09:00");
+  await chooseDate(page, "Return", "2031-03-03T12:00");
   await page.getByRole("button", { name: "Add item: E2E Digital Multimeter" }).click();
   const increase = page.getByRole("button", { name: "Increase E2E Digital Multimeter quantity" });
   await expect(increase).toBeEnabled();

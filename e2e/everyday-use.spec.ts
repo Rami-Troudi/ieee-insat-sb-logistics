@@ -104,6 +104,40 @@ test("the keyboard skips the menu and comes back after a dialog", async ({ page 
   await expect(opener).toBeFocused();
 });
 
+test("dates are chosen in the site's own picker, by touch or by keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.clock.setFixedTime(new Date("2031-03-05T09:20:00Z")); // 10:20 in Tunis
+  await page.goto("/app/equipment");
+  await page.getByRole("button", { name: /When do you need it/ }).click();
+  const field = page.getByRole("button", { name: /^Pick up / });
+  await expect(field).toHaveText("Thu 6 Mar 2031 · 09:00");
+  await field.click();
+  const picker = page.getByRole("dialog", { name: "Pick up", exact: true });
+  await expect(picker.getByRole("button", { name: "Thursday 6 March 2031" })).toBeFocused();
+  await expect(picker.getByRole("button", { name: "Done" })).toBeInViewport({ ratio: 1 });
+  expect(await picker.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
+
+  // Nothing in the past can be chosen, and 09:00 today becomes the next free quarter hour.
+  await expect(picker.getByRole("button", { name: "Tuesday 4 March 2031" })).toBeDisabled();
+  await expect(picker.getByRole("button", { name: "Previous month" })).toBeDisabled();
+  await picker.getByRole("button", { name: "Today" }).click();
+  await expect(picker).toContainText("Wednesday 5 March 2031 at 10:30");
+  await expect(picker.getByRole("radio", { name: "09", exact: true })).toBeDisabled();
+  await expect(picker.getByRole("radio", { name: "15", exact: true }).last()).toBeDisabled();
+
+  await page.keyboard.press("PageDown");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await expect(picker.getByRole("button", { name: "Sunday 13 April 2031" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await picker.getByRole("radio", { name: "14", exact: true }).check();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveText("Sun 13 Apr 2031 · 14:30");
+  await expect(page.getByRole("button", { name: /^Return / })).toContainText("Apr 2031");
+});
+
 test("nothing runs off the screen with very large text", async ({ page, context }) => {
   const [name, value] = sessions.boardCookie.split(/=(.*)/s);
   await context.addCookies([{ name, value, url: ORIGIN }]);

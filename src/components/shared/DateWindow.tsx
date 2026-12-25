@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { DateTime } from "luxon";
 import { CalendarDays, ChevronDown } from "lucide-react";
+import { DateTimeField } from "@/components/shared/DateTimeField";
 import { DATE_INPUT, dateWindowError, parseDateInput as parse } from "@/lib/date-window";
 import { fmtWindow } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -28,6 +30,7 @@ export function DateWindow({
   const [open, setOpen] = useState(false);
   const from = parse(start);
   const to = parse(end);
+  const now = DateTime.now();
   const error = dateWindowError(start, end);
   const hours = to.diff(from, "hours").hours;
   const expanded = !collapsible || open || Boolean(error);
@@ -70,21 +73,17 @@ export function DateWindow({
       >
         <div className="flex flex-wrap gap-3">
           {[
-            { label: "Pick up", value: start, change: changeStart },
-            { label: "Return", value: end, change: setEnd },
+            { label: "Pick up", value: start, after: now, change: changeStart },
+            { label: "Return", value: end, after: from > now ? from : now, change: setEnd },
           ].map((field) => (
-            <label key={field.label} className="min-w-[13rem] flex-1 space-y-1">
-              <span className="block text-xs font-semibold text-muted-foreground">
-                {field.label}
-              </span>
-              <input
-                aria-label={field.label}
-                type="datetime-local"
+            <div key={field.label} className="min-w-[13rem] flex-1">
+              <DateTimeField
+                label={field.label}
                 value={field.value}
-                onChange={(e) => field.change(e.target.value)}
-                className="min-h-11 w-full rounded-md border border-input bg-surface-subtle px-3 text-sm font-semibold text-foreground"
+                after={field.after}
+                onChange={field.change}
               />
-            </label>
+            </div>
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">

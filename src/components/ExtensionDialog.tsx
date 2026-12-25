@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { DateTime } from "luxon";
 import type { ReservationDTO as Reservation } from "@/shared/contracts";
+import { DateTimeField } from "@/components/shared/DateTimeField";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -86,15 +87,13 @@ export function ExtensionDialog({
             </button>
           ))}
         </div>
-        <label className="space-y-1">
-          <span className="block text-sm font-semibold text-foreground">New return time</span>
-          <input
-            type="datetime-local"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            className="min-h-11 w-full rounded-md border border-input bg-surface-subtle px-3 text-sm font-semibold text-foreground"
-          />
-        </label>
+        <DateTimeField
+          label="New return time"
+          labelClassName="text-sm text-foreground"
+          value={value}
+          after={base}
+          onChange={setValue}
+        />
         {error && (
           <p role="alert" className="text-sm font-semibold text-destructive">
             {error}

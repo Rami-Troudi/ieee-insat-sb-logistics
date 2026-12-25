@@ -34,6 +34,38 @@ export async function setKnownCode(email: string, purpose = "borrower") {
   ]);
 }
 
+/** Chooses a time in the date picker, for example "2031-03-03T09:00". */
+export async function chooseDate(page: Page, label: string, value: string) {
+  const [date, time] = value.split("T");
+  const [hour, minute] = time.split(":");
+  const day = new Date(`${date}T12:00:00Z`);
+  const english = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options }).format(day);
+  const month = english({ month: "long", year: "numeric" });
+  await page.getByRole("button", { name: new RegExp(`^${label} `) }).click();
+  const picker = page.getByRole("dialog", { name: label, exact: true });
+  for (let months = 0; months < 120; months++) {
+    if (await picker.getByRole("grid", { name: month, exact: true }).isVisible()) break;
+    await picker.getByRole("button", { name: "Next month" }).click();
+  }
+  await picker
+    .getByRole("button", {
+      name: `${english({ weekday: "long" })} ${day.getUTCDate()} ${month}`,
+      exact: true,
+    })
+    .click();
+  for (const [group, choice] of [
+    ["Hour", hour],
+    ["Minutes", minute],
+  ])
+    await picker
+      .getByRole("radiogroup", { name: group })
+      .getByRole("radio", { name: choice, exact: true })
+      .check();
+  await picker.getByRole("button", { name: "Done" }).click();
+  await expect(picker).toBeHidden();
+}
+
 export async function signup(page: Page, name: string) {
   const email = name.replaceAll(" ", "-").toLowerCase() + "@example.test";
   const send = (extra: object) =>
