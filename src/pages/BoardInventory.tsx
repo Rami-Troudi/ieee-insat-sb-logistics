@@ -233,11 +233,11 @@ export default function BoardInventory({ setNotice }: { setNotice: Notify }) {
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-lg bg-surface-subtle p-1 flex items-center justify-center border border-border overflow-hidden shrink-0">
+                  <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-surface-subtle">
                     <img
                       src={item.imageUrl || "/equipment/fallback.svg"}
                       alt=""
-                      className="w-full h-full object-contain"
+                      className="h-full w-full object-cover"
                       onError={(e) => {
                         e.currentTarget.src = "/equipment/fallback.svg";
                       }}

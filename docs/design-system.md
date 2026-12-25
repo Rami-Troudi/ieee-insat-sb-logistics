@@ -58,6 +58,7 @@ The font files are part of the site (`@fontsource` packages). Do not load them f
 - The statistics page uses tiles and one bar list in `bg-primary`, with the value written beside each bar.
 - App icons in `public/icons` show the white emblem on the brand gradient. The `maskable` file keeps a wider margin because phones crop it.
 - `.eyebrow` is the small pill above Board page titles.
+- Equipment pictures are one set, drawn by `node scripts/draw-equipment.mjs`: a moonlit white object on the brand's night blue, the same in both themes. To add one, draw it there with the shared parts. Phones crop the picture to its middle square at 96 pixels, so use large shapes and no text.
 - Printed QR labels keep their existing colours so they match the labels already on the equipment.
 - Never distort or recolour the IEEE and branch logos; use the supplied blue or white file.
 
