@@ -22,9 +22,9 @@ const buttonVariants = cva(
           "bg-brand-periwinkle text-brand-navy font-bold hover:brightness-110 shadow-sm active:scale-[0.98]",
       },
       size: {
-        default: "min-h-[44px] h-11 sm:h-10 sm:min-h-[40px] px-4 py-2",
-        sm: "min-h-[44px] sm:min-h-[36px] sm:h-9 px-3.5 text-xs",
-        lg: "min-h-[44px] h-12 sm:h-11 px-8 text-base",
+        default: "button-label min-h-[44px] h-11 sm:h-10 sm:min-h-[40px] px-4 py-2",
+        sm: "button-label min-h-[44px] sm:min-h-[36px] sm:h-9 px-3.5 text-xs",
+        lg: "button-label min-h-[44px] h-12 sm:h-11 px-8 text-base",
         icon: "h-11 w-11 min-w-[44px] min-h-[44px] sm:h-10 sm:w-10 sm:min-w-[40px] sm:min-h-[40px]",
       },
     },

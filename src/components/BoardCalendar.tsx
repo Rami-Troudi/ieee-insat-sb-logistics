@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
+import { PageHeading } from "@/components/shared/PageHeading";
 import { DateTime } from "luxon";
 import FullCalendar from "@fullcalendar/react";
 import type { EventClickArg, EventInput } from "@fullcalendar/core";
@@ -35,31 +36,6 @@ async function api<T>(path: string, signal: AbortSignal): Promise<T> {
   }
   return all as T;
 }
-function PageHeading({
-  eyebrow,
-  title,
-  description,
-  action,
-}: {
-  eyebrow: string;
-  title: string;
-  description: string;
-  action?: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border/80">
-      <div>
-        <div className="eyebrow mb-2">{eyebrow}</div>
-        <h1 className="text-2xl sm:text-[32px] sm:leading-[40px] font-bold tracking-tight text-foreground">
-          {title}
-        </h1>
-        <p className="text-xs sm:text-sm text-muted-foreground mt-0.5 max-w-2xl">{description}</p>
-      </div>
-      {action && <div className="shrink-0 flex items-center gap-2">{action}</div>}
-    </div>
-  );
-}
-
 export default function BoardCalendar() {
   const [events, setEvents] = useState<EventInput[]>([]);
   const [loading, setLoading] = useState(true);
@@ -146,7 +122,7 @@ export default function BoardCalendar() {
       <PageHeading
         eyebrow="BOARD · SCHEDULE"
         title="Reservation Calendar"
-        description="Temporal view of all approved, active, and pending equipment loans."
+        description="Every loan by date. Tap one for its details."
       />
 
       {/* Calendar Legend: Section 20 */}
@@ -175,7 +151,7 @@ export default function BoardCalendar() {
         {loading && <LoadingState message="Loading calendar schedule…" />}
         <FullCalendar
           plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin, luxonPlugin]}
-          initialView="timeGridWeek"
+          initialView={window.innerWidth < 640 ? "timeGridDay" : "timeGridWeek"}
           timeZone={TZ}
           headerToolbar={{
             left: "prev,next today",
@@ -192,7 +168,10 @@ export default function BoardCalendar() {
             )
           }
           eventClick={handleEventClick}
-          height="auto"
+          height="max(480px, 70vh)"
+          scrollTime="08:00:00"
+          allDaySlot={false}
+          nowIndicator
         />
       </div>
 

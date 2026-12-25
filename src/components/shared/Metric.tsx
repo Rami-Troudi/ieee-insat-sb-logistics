@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import { CountUp } from "@/components/shared/CountUp";
 import { Globe } from "@/components/shared/Globe";
 import { cn } from "@/lib/utils";
 
@@ -31,11 +32,13 @@ export function Metric({
 }) {
   return (
     <div className={cn("rounded-xl p-3 sm:p-4", alert && "bg-white text-[#b01232]")}>
-      <div className="flex items-center gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-wider">
+      <div className="flex items-center gap-2 text-xs sm:text-xs font-semibold uppercase tracking-wider">
         <Icon className="w-4 h-4 shrink-0" />
         <span>{label}</span>
       </div>
-      <div className="mt-1 font-display text-4xl sm:text-5xl font-bold tracking-tight">{value}</div>
+      <div className="mt-1 font-display text-4xl sm:text-5xl font-bold tracking-tight">
+        {typeof value === "number" ? <CountUp value={value} /> : value}
+      </div>
       <p className={cn("mt-1 text-xs", !alert && "text-white/85")}>{description}</p>
     </div>
   );

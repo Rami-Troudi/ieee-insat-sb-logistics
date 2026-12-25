@@ -65,13 +65,13 @@
   --surface-subtle: #f0f2ff;
   --border-strong: #b9c0ea;
   --topbar: rgb(255 255 255 / 0.78);
+  --sheen: rgb(255 255 255 / 0.75);
 
   --gradient-text: linear-gradient(100deg, #070fdd 0%, #2272ff 35%, #7560f9 70%, #3d36e2 100%);
   --gradient-page:
     radial-gradient(50% 55% at 90% 0%, #070fdd1f 0%, transparent 70%),
     radial-gradient(40% 45% at 0% 20%, #2272ff1a 0%, transparent 70%),
     radial-gradient(45% 45% at 20% 90%, #7560f91f 0%, transparent 70%);
-  --stars: none;
 
   /* Reservation states */
   --neutral-bg: #eef0fb;
@@ -119,6 +119,7 @@
   --surface-subtle: #151a3d;
   --border-strong: #454f8c;
   --topbar: rgb(10 14 52 / 0.72);
+  --sheen: rgb(183 195 255 / 0.16);
 
   --gradient-text: linear-gradient(100deg, #b7c3ff 0%, #6f9bff 35%, #a796ff 70%, #8f88ff 100%);
   --gradient-page:
@@ -126,10 +127,6 @@
     radial-gradient(40% 45% at 0% 20%, #033ebe59 0%, transparent 70%),
     radial-gradient(45% 45% at 20% 90%, #7560f947 0%, transparent 70%),
     radial-gradient(40% 40% at 80% 85%, #3d36e24d 0%, transparent 70%);
-  --stars:
-    radial-gradient(1px 1px at 20% 30%, #ffffff 50%, transparent),
-    radial-gradient(1px 1px at 70% 80%, #b7c3ff 50%, transparent),
-    radial-gradient(1.5px 1.5px at 40% 60%, #ffffffb3 50%, transparent);
 
   --neutral-bg: #1b2148;
   --neutral-text: #b3bbe6;

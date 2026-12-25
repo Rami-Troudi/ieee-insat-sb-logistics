@@ -1,15 +1,23 @@
 import type { Env } from "./env";
-import { makeCookieSignature } from "./auth";
+import { makeCookieSignature, safeEqual } from "./auth";
 import { one, write } from "./domain";
 import { sendEmail } from "./email";
 import { DomainError, isRateLimited } from "./security";
 
 const CODE_LIFETIME_MS = 10 * 60_000;
 const MAX_ATTEMPTS = 5;
-const identifier = (email: string) => `borrower-code:${email}`;
+/** A borrower's code never opens a staff account, and the other way round. */
+export type CodePurpose = "borrower" | "staff";
+const identifier = (email: string, purpose: CodePurpose) => `${purpose}-code:${email}`;
 
-export const hashBorrowerCode = (email: string, code: string, secret: string) =>
-  makeCookieSignature(`borrower-code:${email}:${code}`, secret);
+export const hashSignInCode = (
+  email: string,
+  code: string,
+  secret: string,
+  purpose: CodePurpose = "borrower"
+) => makeCookieSignature(`${identifier(email, purpose)}:${code}`, secret);
+
+export const canEmailCodes = (env: Env) => Boolean(env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL);
 
 function createCode() {
   // Reject the tail of the 32-bit range so every code is equally likely.
@@ -20,35 +28,44 @@ function createCode() {
   return String(value % 1_000_000).padStart(6, "0");
 }
 
-export async function requestBorrowerCode(env: Env, email: string) {
+export async function requestSignInCode(
+  env: Env,
+  email: string,
+  purpose: CodePurpose = "borrower"
+) {
   const local = env.ENVIRONMENT === "development" || env.ENVIRONMENT === "test";
-  const canEmail = Boolean(env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL);
+  const canEmail = canEmailCodes(env);
+  const key = identifier(email, purpose);
   if (!canEmail && !local)
     throw new DomainError(
       503,
       "EMAIL_NOT_CONFIGURED",
       "Sign-in emails are not available right now. Please contact the Board."
     );
-  if (await isRateLimited(env, identifier(email), 5, 15 * 60_000))
+  // Five guesses per code and few codes per day keep a six-digit code out of reach.
+  if (
+    (await isRateLimited(env, key, 5, 15 * 60_000)) ||
+    (await isRateLimited(env, `${key}:day`, 20, 24 * 60 * 60_000))
+  )
     throw new DomainError(
       429,
       "RATE_LIMITED",
-      "Too many codes were requested for this email. Try again in 15 minutes."
+      "Too many codes were requested for this email. Please try again later."
     );
 
   const code = createCode();
-  const hash = await hashBorrowerCode(email, code, env.BETTER_AUTH_SECRET);
+  const hash = hashSignInCode(email, code, env.BETTER_AUTH_SECRET, purpose);
   const now = Date.now();
   await write(env, async (tx) => {
     await tx.execute({
-      sql: "DELETE FROM verification WHERE identifier=? OR (identifier LIKE 'borrower-code:%' AND expiresAt<?)",
-      args: [identifier(email), now],
+      sql: "DELETE FROM verification WHERE identifier=? OR expiresAt<?",
+      args: [key, now],
     });
     await tx.execute({
       sql: "INSERT INTO verification(id,identifier,value,expiresAt,createdAt,updatedAt) VALUES(?,?,?,?,?,?)",
       args: [
         crypto.randomUUID(),
-        identifier(email),
+        key,
         JSON.stringify({ hash, attempts: 0 }),
         now + CODE_LIFETIME_MS,
         now,
@@ -77,18 +94,25 @@ export async function requestBorrowerCode(env: Env, email: string) {
   }
 }
 
-export async function verifyBorrowerCode(env: Env, email: string, code: string) {
-  const hash = await hashBorrowerCode(email, code.trim(), env.BETTER_AUTH_SECRET);
+/** `keep` leaves a correct code usable, for a borrower who still has to send their details. */
+export async function verifySignInCode(
+  env: Env,
+  email: string,
+  code: string,
+  { keep = false, purpose = "borrower" as CodePurpose } = {}
+) {
+  const hash = hashSignInCode(email, code.trim(), env.BETTER_AUTH_SECRET, purpose);
   // The attempt count must be committed on failure, so the error is thrown afterwards.
   const valid = await write(env, async (tx) => {
     const record = await one<{ id: string; value: string }>(
       tx,
       "SELECT id,value FROM verification WHERE identifier=? AND expiresAt>?",
-      [identifier(email), Date.now()]
+      [identifier(email, purpose), Date.now()]
     );
     if (!record) return false;
     const stored = JSON.parse(record.value) as { hash: string; attempts: number };
-    const matches = stored.hash === hash;
+    const matches = safeEqual(stored.hash, hash);
+    if (matches && keep) return true;
     if (matches || stored.attempts + 1 >= MAX_ATTEMPTS)
       await tx.execute({ sql: "DELETE FROM verification WHERE id=?", args: [record.id] });
     else

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { createClient } from "@libsql/client";
-import { signup, update } from "./helpers";
+import { CODE, setKnownCode, signup, update } from "./helpers";
 import { DATABASE_URL, ORIGIN, SESSIONS_PATH } from "./environment";
 
 const sessions = JSON.parse(readFileSync(SESSIONS_PATH, "utf8"));
@@ -43,11 +43,12 @@ test("direct sticker links open the scanner and preserve the destination through
   await page.locator("#staff-email").fill("e2e-board@example.test");
   await page.locator("#staff-password").fill("Isolated-test-password-2026");
   await page.getByRole("button", { name: /^Sign In$/i }).click();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  await setKnownCode("e2e-board@example.test", "staff");
+  await page.getByLabel("Sign-in code").fill(CODE);
   await expect(page.getByRole("heading", { name: "Scan reservation" })).toBeVisible();
   await expect(page).toHaveURL(/board\/scan\?token=/);
-  await expect(page.getByPlaceholder("Paste the reservation QR link...")).toHaveValue(
-    sessions.qrToken
-  );
+  await expect(page.getByLabel("Reservation QR link")).toHaveValue(sessions.qrToken);
 });
 
 test("borrower filters retain overdue, partial return and declined reservations", async ({
@@ -158,9 +159,7 @@ test("notifications, quantity approval, one-tap pickup, one-scan return and borr
   await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
   await login(page, sessions.boardCookie);
   await page.goto("/board/scan");
-  await page
-    .getByPlaceholder("Paste the reservation QR link...")
-    .fill(ORIGIN + "/board/scan?res=" + loan.id);
+  await page.getByLabel("Reservation QR link").fill(ORIGIN + "/board/scan?res=" + loan.id);
   await page.getByRole("button", { name: "Open reservation", exact: true }).click();
   await expect(page.getByText("2/2 collected · 0/2 returned")).toBeVisible();
   await page.getByRole("button", { name: "Decrease E2E Digital Multimeter" }).click();
@@ -301,8 +300,8 @@ test("Superadmin creates staff, changes roles, resets passwords and revokes acce
   await page.getByRole("button", { name: "Add Board Member", exact: true }).click();
   await page.getByPlaceholder("e.g. Rami Ben Ali").fill("Browser Staff");
   await page.getByPlaceholder("e.g. member@insat.ieee.tn").fill("browser-staff@example.test");
-  await page.locator("#new-board-password").fill("Browser-staff-password-2026");
-  await page.locator("#new-board-password-confirmation").fill("Browser-staff-password-2026");
+  await page.locator("#new-board-password").fill("violet-lantern-harbour");
+  await page.locator("#new-board-password-confirmation").fill("violet-lantern-harbour");
   await page.getByRole("button", { name: "Create Board Member", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Board Account Provisioned" })).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Done", exact: true }).click();
@@ -313,8 +312,8 @@ test("Superadmin creates staff, changes roles, resets passwords and revokes acce
   await row.locator("select").selectOption("BOARD");
   await expect(row.locator("select")).toHaveValue("BOARD");
   await row.getByRole("button", { name: "Set Password" }).click();
-  await page.locator("#reset-user-password").fill("Browser-reset-password-2026");
-  await page.locator("#reset-user-password-confirmation").fill("Browser-reset-password-2026");
+  await page.locator("#reset-user-password").fill("copper-meadow-whistle");
+  await page.locator("#reset-user-password-confirmation").fill("copper-meadow-whistle");
   await page.getByRole("dialog").getByRole("button", { name: "Set Password", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Set New Password" })).not.toBeVisible();
   await row.getByRole("button", { name: "Disable access" }).click();

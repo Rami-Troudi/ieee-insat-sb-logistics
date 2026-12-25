@@ -13,10 +13,9 @@ export const AppBrand: React.FC<AppBrandProps> = ({ className, to = "/app", isDa
     <Link
       to={to}
       className={cn(
-        "flex items-center gap-2.5 p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-md group transition-opacity hover:opacity-95 select-none",
+        "flex min-h-11 items-center gap-2.5 p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-md group transition-opacity hover:opacity-95 select-none",
         className
       )}
-      aria-label="IEEE INSAT Student Branch Equipment Reservations"
     >
       {/* Official IEEE INSAT Student Branch Logo */}
       <div className="flex-shrink-0 flex items-center justify-center">
@@ -37,7 +36,7 @@ export const AppBrand: React.FC<AppBrandProps> = ({ className, to = "/app", isDa
       <div
         className={cn(
           "flex-col text-left border-l pl-2",
-          isDark ? "flex border-white/20" : "hidden sm:flex border-border"
+          isDark ? "flex border-white/20" : "hidden md:flex border-border"
         )}
       >
         <span
@@ -50,7 +49,7 @@ export const AppBrand: React.FC<AppBrandProps> = ({ className, to = "/app", isDa
         </span>
         <span
           className={cn(
-            "text-[10px] leading-tight",
+            "text-xs leading-tight",
             isDark ? "text-white/70" : "text-muted-foreground"
           )}
         >

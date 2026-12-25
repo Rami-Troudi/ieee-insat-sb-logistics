@@ -1,9 +1,11 @@
-import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { magicLink } from "better-auth/plugins";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Env } from "./env";
-import { escapeHtml, sendEmail } from "./email";
-import { schema } from "./database";
+
+/** Compares in constant time, so the answer's speed says nothing about how much was right. */
+export function safeEqual(left: string, right: string) {
+  const [a, b] = [left, right].map((value) => createHmac("sha256", "compare").update(value));
+  return timingSafeEqual(a.digest(), b.digest());
+}
 
 function configuredOrigins(env: Env): string[] {
   return [env.APP_ORIGIN, env.VERCEL_URL, env.VERCEL_PROJECT_PRODUCTION_URL]
@@ -41,126 +43,33 @@ export function isAllowedOrigin(origin: string, env: Env, requestUrl: string): b
   }
 }
 
-export function trustedAuthOrigin(env: Env, requestUrl: string, originHeader?: string) {
+/** The address of this site, for links and labels. Never taken from the request in production. */
+export function siteOrigin(env: Env, requestUrl: string) {
   const request = new URL(requestUrl);
   const allowed = configuredOrigins(env);
   const local =
     ["development", "test"].includes(env.ENVIRONMENT) &&
     ["localhost", "127.0.0.1"].includes(request.hostname);
   if (!local && !allowed.includes(request.origin)) throw new Error("Untrusted deployment origin.");
-  if (originHeader && isAllowedOrigin(originHeader, env, requestUrl)) return originHeader;
   return env.APP_ORIGIN ? new URL(env.APP_ORIGIN).origin : request.origin;
 }
 
-export function createAuth(env: Env, origin: string) {
-  let isLocal = false;
+export const makeCookieSignature = (value: string, secret: string) =>
+  createHmac("sha256", secret).update(value).digest("base64");
+
+export const signCookieValue = (value: string, secret: string) =>
+  encodeURIComponent(`${value}.${makeCookieSignature(value, secret)}`);
+
+export function verifyCookieValue(rawValue: string, secret: string): string | null {
+  let decoded: string;
   try {
-    const u = new URL(origin);
-    isLocal = ["localhost", "127.0.0.1"].includes(u.hostname);
+    decoded = decodeURIComponent(rawValue);
   } catch {
-    isLocal = false;
+    return null;
   }
-
-  const trustedOrigins = [origin];
-  if (isLocal) {
-    trustedOrigins.push(
-      "http://localhost:5173",
-      "http://127.0.0.1:5173",
-      "http://localhost:5174",
-      "http://127.0.0.1:5174",
-      "http://localhost:5188",
-      "http://127.0.0.1:5188",
-      "http://localhost:8787",
-      "http://127.0.0.1:8787"
-    );
-  }
-
-  return betterAuth({
-    appName: "IEEE INSAT SB Equipment Reservations",
-    baseURL: origin,
-    secret: env.BETTER_AUTH_SECRET,
-    database: drizzleAdapter(env.DB, { provider: "sqlite", schema: schema.authSchema }),
-    trustedOrigins,
-    user: {
-      additionalFields: {
-        role: {
-          type: "string",
-          required: false,
-          defaultValue: "USER",
-          input: false,
-        },
-      },
-    },
-    advanced: {
-      useSecureCookies: origin.startsWith("https://"),
-      defaultCookieAttributes: {
-        httpOnly: true,
-        secure: origin.startsWith("https://"),
-        sameSite: "lax",
-        path: "/",
-      },
-    },
-    session: {
-      expiresIn: 30 * 24 * 60 * 60,
-      updateAge: 24 * 60 * 60,
-      cookieCache: { enabled: false },
-    },
-    rateLimit: {
-      enabled: true,
-      window: 60,
-      max: env.AUTH_RATE_LIMIT_PER_MINUTE,
-      storage: "database",
-    },
-    emailAndPassword: {
-      enabled: true,
-      disableSignUp: true,
-      minPasswordLength: 12,
-      maxPasswordLength: 128,
-    },
-    plugins: [
-      magicLink({
-        expiresIn: 10 * 60,
-        storeToken: "hashed",
-        disableSignUp: true,
-        sendMagicLink: async ({ email, url }) => {
-          await sendEmail(
-            env,
-            email,
-            "Your IEEE INSAT SB sign-in link",
-            `<p>Use this single-use link within 10 minutes to sign in:</p><p><a href="${escapeHtml(url)}">Sign in</a></p><p>If you did not request this email, you can ignore it.</p>`
-          );
-        },
-      }),
-    ],
-  });
-}
-
-export async function makeCookieSignature(value: string, secret: string): Promise<string> {
-  const secretBuf = typeof secret === "string" ? new TextEncoder().encode(secret) : secret;
-  const key = await crypto.subtle.importKey(
-    "raw",
-    secretBuf,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"]
-  );
-  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
-  return btoa(String.fromCharCode(...new Uint8Array(signature)));
-}
-
-export async function signCookieValue(value: string, secret: string): Promise<string> {
-  const signature = await makeCookieSignature(value, secret);
-  return encodeURIComponent(`${value}.${signature}`);
-}
-
-export async function verifyCookieValue(rawVal: string, secret: string): Promise<string | null> {
-  const decoded = decodeURIComponent(rawVal);
-  const dotIndex = decoded.lastIndexOf(".");
-  if (dotIndex === -1) return null;
-  const value = decoded.slice(0, dotIndex);
-  const sig = decoded.slice(dotIndex + 1);
-  if (!value || !sig) return null;
-  const expectedSig = await makeCookieSignature(value, secret);
-  if (sig !== expectedSig) return null;
-  return value;
+  const dot = decoded.lastIndexOf(".");
+  const value = decoded.slice(0, Math.max(0, dot));
+  return value && safeEqual(decoded.slice(dot + 1), makeCookieSignature(value, secret))
+    ? value
+    : null;
 }

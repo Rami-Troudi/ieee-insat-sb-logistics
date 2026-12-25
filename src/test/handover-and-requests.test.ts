@@ -1,7 +1,6 @@
 // @vitest-environment node
-import { createClient, type Client } from "@libsql/client";
+import type { Client } from "@libsql/client";
 import { serializeSignedCookie } from "better-call";
-import { readdir, readFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDatabase } from "../worker/database";
 import {
@@ -11,6 +10,7 @@ import {
 } from "../worker/domain";
 import type { Env, UserRole } from "../worker/env";
 import { app } from "../worker/index";
+import { openTestDatabase } from "./migrations";
 
 const origin = "https://app.test";
 const secret = "handover-test-secret-more-than-32-characters";
@@ -53,11 +53,7 @@ function send(path: string, body: unknown, cookie = "") {
 const count = async (sql: string) => Number((await client.execute(sql)).rows[0].count);
 
 beforeEach(async () => {
-  client = createClient({ url: "file::memory:" });
-  await client.execute("PRAGMA foreign_keys = ON");
-  const directory = new URL("../../drizzle/", import.meta.url);
-  for (const name of (await readdir(directory)).filter((file) => file.endsWith(".sql")).sort())
-    await client.executeMultiple(await readFile(new URL(name, directory), "utf8"));
+  client = await openTestDatabase();
   env = {
     CLIENT: client,
     DB: createDatabase(client),
@@ -125,6 +121,26 @@ async function readyLoan() {
 }
 const record = (id: string, body: unknown, cookie = board) =>
   send(`/api/v1/board/reservations/${id}/record`, body, cookie);
+
+describe("request status", () => {
+  const get = (path: string, cookie: string) =>
+    app.request(origin + path, { headers: { Cookie: cookie } }, env);
+
+  it("counts waiting requests for the Board and shows the borrower why one was declined", async () => {
+    const loan = await requestLoan();
+    const pending = async () =>
+      ((await (await get("/api/v1/board/pending-count", board)).json()) as { pending: number })
+        .pending;
+    expect(await pending()).toBe(1);
+    expect((await get("/api/v1/board/pending-count", member)).status).toBe(403);
+    const before = await get(`/api/v1/reservations/${loan.id}`, member);
+    expect(await before.json()).toMatchObject({ declineReason: null });
+    await send(`/api/v1/board/reservations/${loan.id}/decline`, { reason: "Congress day" }, board);
+    expect(await pending()).toBe(0);
+    const after = await get(`/api/v1/reservations/${loan.id}`, member);
+    expect(await after.json()).toMatchObject({ status: "DECLINED", declineReason: "Congress day" });
+  });
+});
 
 describe("quantity limits", () => {
   it("says when the limit is reached without revealing the stock", async () => {
@@ -305,6 +321,74 @@ describe("borrower sign-in code", () => {
     expect(ok.status).toBe(200);
     expect(ok.headers.get("set-cookie")).toContain("session_token");
     expect((await signIn({ code: sent[0] })).status).toBe(400);
+  });
+
+  it("signs a returning borrower in with email and code, keeping their details", async () => {
+    const sent = captureCode();
+    const email = profile.email;
+    await send("/api/v1/auth/borrower", { email });
+    const response = await send("/api/v1/auth/borrower", { email, code: sent[0] });
+    expect(response.headers.get("set-cookie")).toContain("session_token");
+    expect(await response.json()).toMatchObject({
+      created: false,
+      user: { name: "member" },
+    });
+    const kept = await client.execute("SELECT phone FROM user WHERE id='member'");
+    expect(kept.rows[0].phone).toBe("+216 1");
+  });
+
+  it("asks a new borrower for their details once, with the same code", async () => {
+    const sent = captureCode();
+    const email = "new@example.test";
+    const post = (body: object) => send("/api/v1/auth/borrower", { email, ...body });
+    await post({});
+    const wrong = sent[0] === "000000" ? "000001" : "000000";
+    expect((await post({ code: wrong })).status).toBe(400);
+    const verified = await post({ code: sent[0] });
+    expect(await verified.json()).toEqual({ profileRequired: true });
+    expect(verified.headers.get("set-cookie")).toBeNull();
+    expect(await count("SELECT COUNT(*) count FROM user WHERE email='new@example.test'")).toBe(0);
+    const created = await post({ code: sent[0], name: "New Borrower", phone: "+216 98 765 432" });
+    expect(created.headers.get("set-cookie")).toContain("session_token");
+    expect((await post({ code: sent[0] })).status).toBe(400);
+  });
+
+  it("creates a borrower account from the whole form, whatever role is asked for", async () => {
+    const sent = captureCode();
+    const form = {
+      email: "form@example.test",
+      name: "Form Borrower",
+      phone: "+216 98 765 432",
+      membership: "EXTERNAL",
+      role: "SUPERADMIN",
+    };
+    expect(await (await send("/api/v1/auth/borrower", form)).json()).toEqual({
+      codeRequired: true,
+    });
+    const response = await send("/api/v1/auth/borrower", { ...form, code: sent[0] });
+    expect(await response.json()).toMatchObject({ created: true, user: { role: "USER" } });
+    expect(
+      (await client.execute("SELECT role,membership FROM user WHERE email='form@example.test'"))
+        .rows[0]
+    ).toMatchObject({ role: "USER", membership: "EXTERNAL" });
+  });
+
+  it("needs a phone number the Board can call, and keeps the code while it is corrected", async () => {
+    const sent = captureCode();
+    const form = { email: "phone@example.test", name: "Phone Borrower" };
+    await send("/api/v1/auth/borrower", form);
+    for (const phone of [undefined, "", "call me", "+216 12"]) {
+      const refused = await send("/api/v1/auth/borrower", { ...form, phone, code: sent[0] });
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).error.message).toContain("phone number");
+    }
+    expect(await count("SELECT COUNT(*) count FROM user WHERE email='phone@example.test'")).toBe(0);
+    const created = await send("/api/v1/auth/borrower", {
+      ...form,
+      phone: "98 765 432",
+      code: sent[0],
+    });
+    expect(created.status).toBe(200);
   });
 
   it("locks a code after five wrong guesses and rejects expired codes", async () => {

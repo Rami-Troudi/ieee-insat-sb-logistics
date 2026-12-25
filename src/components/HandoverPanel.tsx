@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { CheckCircle2, Minus, Plus } from "lucide-react";
+import { CheckCircle2, Minus, Plus, TriangleAlert } from "lucide-react";
 import type { ReservationDTO as Reservation } from "@/shared/contracts";
+import { DamageForm, type Damage } from "@/components/DamageForm";
 import { Button } from "@/components/ui/button";
 import { api, post } from "@/lib/api";
 import { fmtDay, fmtTime } from "@/lib/format";
@@ -22,6 +23,14 @@ function outstanding(reservation: Reservation, operation: Operation) {
     .filter((line) => line.count > 0);
 }
 
+/** The units the borrower still has, named the way their stickers are. */
+const unitsOut = (reservation: Reservation) =>
+  reservation.items.flatMap((item) =>
+    (item.assignedAssets ?? [])
+      .filter((asset) => asset.state === "BORROWED")
+      .map((asset) => ({ id: asset.id, label: `${item.name} ${asset.assetCode}` }))
+  );
+
 /** One confirmation for the whole reservation. Quantities start full and can be lowered. */
 export function HandoverPanel({
   reservation,
@@ -34,6 +43,7 @@ export function HandoverPanel({
   const toReturn = outstanding(reservation, "RETURN");
   const [operation, setOperation] = useState<Operation>(toReturn.length ? "RETURN" : "GIVE");
   const [changed, setChanged] = useState<Record<string, number>>({});
+  const [damage, setDamage] = useState<Damage | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
@@ -44,6 +54,9 @@ export function HandoverPanel({
   const everything = lines.every((line) => quantity(line) === line.count);
   const total = lines.reduce((sum, line) => sum + quantity(line), 0);
 
+  const units = unitsOut(reservation);
+  const damageIncomplete = Boolean(damage && !(damage.assetIds.length && damage.note.trim()));
+
   const record = async () => {
     setBusy(true);
     setError("");
@@ -53,6 +66,7 @@ export function HandoverPanel({
         post({
           operation,
           quantities: Object.fromEntries(lines.map((line) => [line.lineId, quantity(line)])),
+          ...(damage && { damage }),
         })
       );
       const missing = outstanding(updated, "RETURN");
@@ -61,7 +75,9 @@ export function HandoverPanel({
           ? `Given to ${reservation.borrower.name}. Return by ${fmtDay(reservation.returnAt)} · ${fmtTime(reservation.returnAt)}.`
           : missing.length
             ? `Return recorded. Still missing: ${missing.map((line) => `${line.count} × ${line.name}`).join(", ")}.`
-            : "Everything is back."
+            : damage
+              ? "Everything is back. The damaged equipment is out of service until it is repaired."
+              : "Everything is back."
       );
       onRecorded?.(updated);
     } catch (e) {
@@ -104,6 +120,7 @@ export function HandoverPanel({
               onClick={() => {
                 setOperation(mode);
                 setChanged({});
+                setDamage(null);
                 setError("");
               }}
             >
@@ -126,7 +143,7 @@ export function HandoverPanel({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-10 w-10 p-0"
+                className="h-11 w-11 p-0"
                 aria-label={`Decrease ${line.name}`}
                 disabled={busy || quantity(line) === 0}
                 onClick={() => setChanged({ ...changed, [line.lineId]: quantity(line) - 1 })}
@@ -139,7 +156,7 @@ export function HandoverPanel({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-10 w-10 p-0"
+                className="h-11 w-11 p-0"
                 aria-label={`Increase ${line.name}`}
                 disabled={busy || quantity(line) === line.count}
                 onClick={() => setChanged({ ...changed, [line.lineId]: quantity(line) + 1 })}
@@ -150,12 +167,38 @@ export function HandoverPanel({
           </li>
         ))}
       </ul>
+      {operation === "RETURN" &&
+        (damage ? (
+          <DamageForm
+            units={units}
+            value={damage}
+            onChange={setDamage}
+            onCancel={() => setDamage(null)}
+            disabled={busy}
+          />
+        ) : (
+          <Button
+            variant="ghost"
+            className="w-full gap-2 text-muted-foreground"
+            disabled={busy}
+            onClick={() =>
+              setDamage({ assetIds: units.length === 1 ? [units[0].id] : [], note: "" })
+            }
+          >
+            <TriangleAlert className="h-4 w-4" />
+            Something is damaged
+          </Button>
+        ))}
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}
-      <Button className="min-h-11 w-full" disabled={busy || !total} onClick={record}>
+      <Button
+        className="min-h-11 w-full"
+        disabled={busy || !total || damageIncomplete}
+        onClick={record}
+      >
         {busy
           ? "Saving…"
           : operation === "GIVE"

@@ -1,6 +1,7 @@
 import { getRequestListener } from "@hono/node-server";
 import { app } from "./index";
 import { createRuntimeEnv } from "./runtime-env";
+import { CLIENT_IP_HEADER } from "./security";
 
 const handler = getRequestListener((incomingRequest) => {
   const host =
@@ -21,7 +22,7 @@ const handler = getRequestListener((incomingRequest) => {
   const clientIp =
     incomingRequest.headers.get("x-vercel-forwarded-for") ??
     incomingRequest.headers.get("x-forwarded-for");
-  headers.set("CF-Connecting-IP", clientIp?.split(",", 1)[0]?.trim() || "unknown");
+  headers.set(CLIENT_IP_HEADER, clientIp?.split(",", 1)[0]?.trim() || "unknown");
   const init: RequestInit = {
     method: incomingRequest.method,
     headers,

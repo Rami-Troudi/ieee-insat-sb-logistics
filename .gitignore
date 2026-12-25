@@ -10,7 +10,10 @@ lerna-debug.log*
 # Node dependencies
 node_modules
 dist
-dist-ssr
+dist-server
+*.db
+*.db-shm
+*.db-wal
 *.local
 
 # Editor directories and files
@@ -28,6 +31,7 @@ dist-ssr
 .env
 .env.*
 !.env.example
+deploy/*.env
 .wrangler/
 .vercel/
 local.db*
@@ -49,5 +53,6 @@ graphify-out/cache/
 .vercel
 .env*
 !.env.example
+deploy/*.env
 .agents/
 skills-lock.json

@@ -4,6 +4,7 @@ import { serializeSignedCookie } from "better-call";
 import { readFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { reconcileExpiredReservations } from "../worker/domain";
+import { openTestDatabase } from "./migrations";
 import { app } from "../worker/index";
 import { createDatabase } from "../worker/database";
 import { signInBorrower } from "./borrower-sign-in";
@@ -54,34 +55,7 @@ const sendJson = (body: unknown): RequestInit => ({
 });
 
 beforeEach(async () => {
-  client = createClient({ url: "file::memory:" });
-  await client.execute("PRAGMA foreign_keys = ON");
-  const migration = await readFile(
-    new URL("../../drizzle/0000_sb_reservations.sql", import.meta.url),
-    "utf8"
-  );
-  await client.executeMultiple(migration);
-  await client.executeMultiple(
-    await readFile(new URL("../../drizzle/0001_borrower_phone.sql", import.meta.url), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(new URL("../../drizzle/0002_quantity_reservations.sql", import.meta.url), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(new URL("../../drizzle/0003_notification_emails.sql", import.meta.url), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(new URL("../../drizzle/0004_review_invariants.sql", import.meta.url), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(new URL("../../drizzle/0005_system_audit_actor.sql", import.meta.url), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(
-      new URL("../../drizzle/0006_email_leases_and_maintenance.sql", import.meta.url),
-      "utf8"
-    )
-  );
+  client = await openTestDatabase();
   env = {
     CLIENT: client,
     DB: createDatabase(client),
@@ -164,11 +138,11 @@ describe("reservation API against a real libSQL database", () => {
     expect(userAuth.status).toBe(200);
     expect(userAuth.headers.get("set-cookie")).toContain("session_token");
 
-    // Existing BOARD email -> borrower auth rejected with 403 PRIVILEGED_ACCOUNT and no session
-    const boardReject = await request(
-      "/api/v1/auth/borrower",
-      sendJson({ name: "Board Member", email: "board@example.test" })
-    );
+    // Existing BOARD email -> rejected with 403 PRIVILEGED_ACCOUNT once the code is proven
+    const boardReject = await signInBorrower(env, request, {
+      name: "Board Member",
+      email: "board@example.test",
+    });
     expect(boardReject.status).toBe(403);
     const boardRejectJson = await boardReject.json();
     expect(boardRejectJson.error.code).toBe("PRIVILEGED_ACCOUNT");
@@ -176,10 +150,10 @@ describe("reservation API against a real libSQL database", () => {
 
     // Existing SUPERADMIN email -> borrower auth rejected with 403 PRIVILEGED_ACCOUNT and no session
     await seedUser("superadmin", "SUPERADMIN");
-    const adminReject = await request(
-      "/api/v1/auth/borrower",
-      sendJson({ name: "Super Admin", email: "superadmin@example.test" })
-    );
+    const adminReject = await signInBorrower(env, request, {
+      name: "Super Admin",
+      email: "superadmin@example.test",
+    });
     expect(adminReject.status).toBe(403);
     const adminRejectJson = await adminReject.json();
     expect(adminRejectJson.error.code).toBe("PRIVILEGED_ACCOUNT");

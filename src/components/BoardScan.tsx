@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { HandoverPanel } from "@/components/HandoverPanel";
 import { api } from "@/lib/api";
+import type { Notify } from "@/lib/notice";
 import { fmtWindow, titleCase } from "@/lib/format";
 const ITEM_LABEL_MESSAGE =
   "This is not a reservation QR. Ask the borrower to open My Reservations and show their handover QR.";
@@ -23,7 +24,7 @@ export default function BoardScan({
   setNotice,
 }: {
   initialToken: string;
-  setNotice: (message: string) => void;
+  setNotice: Notify;
 }) {
   const [token, setToken] = useState(initialToken);
   const [reservation, setReservation] = useState<Reservation | null>(null);
@@ -37,7 +38,7 @@ export default function BoardScan({
   }, []);
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("res");
-    if (id) void openReservation(id).catch((e: Error) => setNotice(e.message));
+    if (id) void openReservation(id).catch((e: Error) => setNotice(e.message, "error"));
   }, [openReservation, setNotice]);
   const [busy, setBusy] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
@@ -65,6 +66,8 @@ export default function BoardScan({
       if (reservationId !== reservationRef.current?.id) {
         await openReservation(reservationId);
         setToken("");
+        // Felt in the hand, because the eyes are on the other person's phone.
+        navigator.vibrate?.(60);
       }
       stop();
     } catch (e) {
@@ -117,7 +120,8 @@ export default function BoardScan({
       setCameraActive(true);
     } catch (e) {
       setNotice(
-        e instanceof Error ? e.message : "Camera is unavailable. Paste the reservation link below."
+        e instanceof Error ? e.message : "Camera is unavailable. Paste the reservation link below.",
+        "error"
       );
     }
   };
@@ -133,7 +137,7 @@ export default function BoardScan({
       {/* Top Header */}
       <div className="flex items-center justify-between pb-4 border-b border-border/70">
         <div>
-          <div className="text-[11px] font-bold uppercase tracking-wider text-primary mb-1">
+          <div className="text-xs font-bold uppercase tracking-wider text-primary mb-1">
             BOARD · HANDOVER
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">Scan reservation</h1>
@@ -219,12 +223,16 @@ export default function BoardScan({
         </div>
 
         {/* Manual Token Fallback */}
-        <form onSubmit={scan} className="flex gap-2 pt-2 border-t border-white/15">
+        <form
+          onSubmit={scan}
+          className="flex flex-col sm:flex-row gap-2 pt-3 border-t border-white/15"
+        >
           <Input
             value={token}
             onChange={(e) => setToken(e.target.value)}
-            placeholder="Paste the reservation QR link..."
-            className="font-mono text-xs flex-1 bg-white/10 text-white placeholder:text-white/50 border-white/20 focus-visible:ring-brand-periwinkle"
+            aria-label="Reservation QR link"
+            placeholder="No camera? Paste the QR link"
+            className="sm:flex-1 bg-white/10 text-white placeholder:text-white/50 border-white/20 focus-visible:ring-brand-periwinkle"
           />
           <Button
             type="submit"

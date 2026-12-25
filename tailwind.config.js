@@ -85,9 +85,11 @@ export default {
         "2xl": "var(--radius-2xl)",
         full: "var(--radius-full)",
       },
+      // Small text stays readable on phones.
+      fontSize: { xs: ["0.8125rem", "1.125rem"] },
       fontFamily: {
         sans: [
-          '"DM Sans"',
+          '"DM Sans Variable"',
           "system-ui",
           "-apple-system",
           "BlinkMacSystemFont",
@@ -95,7 +97,7 @@ export default {
           "Roboto",
           "sans-serif",
         ],
-        display: ["Outfit", '"DM Sans"', "system-ui", "sans-serif"],
+        display: ['"Outfit Variable"', '"DM Sans Variable"', "system-ui", "sans-serif"],
         script: ["Yellowtail", '"Brush Script MT"', "cursive"],
       },
       backgroundImage: {

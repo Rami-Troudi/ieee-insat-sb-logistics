@@ -24,13 +24,13 @@ export async function update(sql: string, args: Array<string | number> = []) {
 }
 
 /** Codes are stored hashed, so tests replace the random one with a known one. */
-export async function setKnownCode(email: string) {
+export async function setKnownCode(email: string, purpose = "borrower") {
   const hash = createHmac("sha256", SECRET)
-    .update(`borrower-code:${email}:${CODE}`)
+    .update(`${purpose}-code:${email}:${CODE}`)
     .digest("base64");
   await update("UPDATE verification SET value=? WHERE identifier=?", [
     JSON.stringify({ hash, attempts: 0 }),
-    "borrower-code:" + email,
+    `${purpose}-code:${email}`,
   ]);
 }
 

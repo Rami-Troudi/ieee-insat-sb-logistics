@@ -1,6 +1,8 @@
-import React, { useState } from "react";
+import { useRef, useState } from "react";
+import { Plus } from "lucide-react";
+import { QuantityStepper } from "@/components/shared/QuantityStepper";
 import { Button } from "@/components/ui/button";
-import { Plus, Minus, Check } from "lucide-react";
+import { flyToSelection, order } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 export interface EquipmentItem {
@@ -14,120 +16,99 @@ export interface EquipmentItem {
 
 interface EquipmentCardProps {
   item: EquipmentItem;
+  /** Its place in the list, for the entrance. */
+  index?: number;
   quantity?: number;
   limit?: { canAddMore: boolean; atLimit: boolean; tooMany: boolean };
   onAdd: () => void;
-  onIncrement: () => void;
   onDecrement: () => void;
 }
 
-export const EquipmentCard: React.FC<EquipmentCardProps> = ({
+/** A compact row on phones and a photo card on larger screens. */
+export function EquipmentCard({
   item,
+  index = 0,
   quantity = 0,
   limit,
   onAdd,
-  onIncrement,
   onDecrement,
-}) => {
+}: EquipmentCardProps) {
   const [imageError, setImageError] = useState(false);
-  const inCart = quantity > 0;
-  const isAvailable = item.available;
-
-  const availabilityLabel = isAvailable ? "Available" : "Unavailable";
+  const picture = useRef<HTMLImageElement>(null);
+  const selected = quantity > 0;
+  const add = () => {
+    onAdd();
+    flyToSelection(picture.current);
+  };
 
   return (
-    <div className="group flex flex-col justify-between rounded-xl border border-border bg-card overflow-hidden hover:border-primary/60 hover:-translate-y-0.5 transition-all shadow-sm hover:shadow-elevation">
-      {/* Photo Container with fixed 4:3 aspect ratio */}
-      <div className="relative aspect-[4/3] w-full bg-muted/40 overflow-hidden">
-        <img
-          src={imageError || !item.imageUrl ? "/equipment/fallback.svg" : item.imageUrl}
-          alt={item.name}
-          onError={() => setImageError(true)}
-          className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-          loading="lazy"
-        />
-
-        {/* Availability Dot Badge overlay */}
-        <div className="absolute top-2 left-2 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-background/90 backdrop-blur-sm border border-border shadow-xs text-[11px] font-medium">
-          <span
-            className={cn("w-2 h-2 rounded-full", {
-              "bg-emerald-500": isAvailable,
-              "bg-rose-500": !isAvailable,
-            })}
-          />
-          <span className="text-foreground text-[10px]">{availabilityLabel}</span>
+    <article
+      style={order(index)}
+      className={cn(
+        "reveal group flex gap-3 overflow-hidden rounded-xl border bg-card p-3 transition-all duration-300 sm:flex-col sm:gap-0 sm:p-0 sm:hover:-translate-y-1 sm:hover:shadow-elevation",
+        selected ? "border-primary" : "border-border hover:border-primary/60"
+      )}
+    >
+      <img
+        ref={picture}
+        src={imageError || !item.imageUrl ? "/equipment/fallback.svg" : item.imageUrl}
+        alt=""
+        onError={() => setImageError(true)}
+        className={cn(
+          "h-24 w-24 shrink-0 self-center rounded-lg bg-muted object-cover transition-transform duration-500 sm:aspect-[4/3] sm:h-auto sm:w-full sm:rounded-none sm:group-hover:scale-105",
+          !item.available && "opacity-50 grayscale"
+        )}
+        loading="lazy"
+      />
+      <div className="relative flex min-w-0 flex-1 flex-col justify-between gap-2 bg-card sm:p-3">
+        <div className="min-w-0">
+          <h2 className="line-clamp-2 text-base font-semibold text-foreground sm:text-base">
+            {item.name}
+          </h2>
+          {item.description && (
+            <p className="line-clamp-1 text-xs text-muted-foreground sm:line-clamp-2">
+              {item.description}
+            </p>
+          )}
         </div>
-
-        {/* Subtle in-cart badge */}
-        {inCart && (
-          <div className="absolute top-2 right-2 bg-primary text-primary-foreground text-[10px] font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
-            <Check className="w-2.5 h-2.5 stroke-[3]" />
-            <span>{quantity}</span>
-          </div>
-        )}
-      </div>
-
-      {/* Card Body */}
-      <div className="p-3">
-        <span className="text-[11px] font-medium text-muted-foreground block line-clamp-1 mb-0.5">
-          {item.category}
-        </span>
-        <h3 className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors line-clamp-1">
-          {item.name}
-        </h3>
-        {item.description && (
-          <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{item.description}</p>
-        )}
-      </div>
-
-      {/* Card Action Footer */}
-      <div className="p-3 pt-0">
-        {inCart && limit?.atLimit && (
-          <p role="status" className="mb-1.5 text-[11px] font-semibold text-primary">
-            Maximum reached
-          </p>
-        )}
-        {inCart && limit?.tooMany && (
-          <p role="alert" className="mb-1.5 text-[11px] font-semibold text-destructive">
-            Not enough for these dates
-          </p>
-        )}
-        {inCart ? (
-          <div className="flex items-center justify-between border border-primary/40 bg-primary/5 rounded-lg p-1">
-            <button
-              type="button"
-              onClick={onDecrement}
-              className="w-10 h-10 rounded-md bg-background border border-border flex items-center justify-center text-foreground hover:bg-muted active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-primary"
-              aria-label={`Decrease ${item.name} quantity`}
+        <div className="space-y-1.5">
+          {selected && limit?.atLimit && (
+            <p role="status" className="text-xs font-semibold text-primary">
+              Maximum reached
+            </p>
+          )}
+          {selected && limit?.tooMany && (
+            <p role="alert" className="text-xs font-semibold text-destructive">
+              Not enough for these dates
+            </p>
+          )}
+          {selected ? (
+            <QuantityStepper
+              name={item.name}
+              quantity={quantity}
+              canAddMore={limit?.canAddMore !== false}
+              onDecrease={onDecrement}
+              onIncrease={add}
+              className="max-w-[11rem] sm:max-w-none"
+            />
+          ) : item.available ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={add}
+              aria-label={`Add item: ${item.name}`}
+              className="w-full max-w-[11rem] gap-1.5 border-primary/50 text-primary hover:bg-primary hover:text-primary-foreground sm:max-w-none"
             >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <span className="text-xs font-bold text-foreground px-2">{quantity}</span>
-            <button
-              type="button"
-              onClick={onIncrement}
-              disabled={quantity >= 100 || limit?.canAddMore === false}
-              className="w-10 h-10 rounded-md bg-background border border-border flex items-center justify-center text-foreground hover:bg-muted active:scale-95 disabled:opacity-40 transition-all focus-visible:ring-2 focus-visible:ring-primary"
-              aria-label={`Increase ${item.name} quantity`}
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ) : (
-          <Button
-            type="button"
-            variant="default"
-            size="sm"
-            disabled={!isAvailable}
-            onClick={onAdd}
-            aria-label={`Select item: ${item.name}`}
-            className="w-full text-xs font-semibold gap-1.5 min-h-10 rounded-lg shadow-xs active:scale-95 transition-all duration-150 hover:shadow-sm"
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-            <span>Select item</span>
-          </Button>
-        )}
+              <Plus className="h-4 w-4" />
+              Add
+            </Button>
+          ) : (
+            <p className="flex min-h-11 items-center text-xs font-semibold text-muted-foreground sm:min-h-9">
+              Not available for these dates
+            </p>
+          )}
+        </div>
       </div>
-    </div>
+    </article>
   );
-};
+}

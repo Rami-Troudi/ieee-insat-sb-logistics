@@ -23,7 +23,7 @@ test("Board assigns project or team before declining; borrowers can cancel futur
   const cookie = await signup(page, "Chapter Borrower");
   await page.goto("/app/equipment");
   await page
-    .getByRole("button", { name: /Select item/i })
+    .getByRole("button", { name: /Add item/i })
     .first()
     .click();
   await page.getByRole("link", { name: /View selection/i }).click();
@@ -41,6 +41,7 @@ test("Board assigns project or team before declining; borrowers can cancel futur
   await expect(article.getByText("Declined", { exact: true })).toBeVisible();
   await login(page, cookie.name + "=" + cookie.value);
   await page.goto("/app/reservations");
+  await expect(page.getByText(/declined this request: Needed for the congress\./)).toBeVisible();
   await page.getByRole("button", { name: /^Notifications/ }).click();
   await expect(page.getByText(/Reason: Needed for the congress\./)).toBeVisible();
   const now = Date.now();
@@ -57,16 +58,15 @@ test("Board assigns project or team before declining; borrowers can cancel futur
   const reservation = await response.json();
   await page.goto("/app/reservations");
   await page.getByRole("button", { name: "Cancel reservation", exact: true }).click();
+  await page.getByRole("button", { name: "Yes, cancel it", exact: true }).click();
   await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
   expect(
     (await (await page.request.get("/api/v1/reservations/" + reservation.id)).json()).status
   ).toBe("CANCELLED");
   await login(page, sessions.boardCookie);
   await page.goto("/board/chapters");
-  await page
-    .getByPlaceholder("Chapter Name (e.g. Computer Society Chapter)")
-    .fill("Browser Chapter");
-  await page.getByPlaceholder("Short Code (e.g. CS)").fill("BROW");
+  await page.getByLabel("Chapter name").fill("Browser Chapter");
+  await page.getByLabel("Short code").fill("BROW");
   await page.getByRole("button", { name: "Add Chapter", exact: true }).click();
   const chapter = page.locator("div.p-4.rounded-xl").filter({ hasText: "Browser Chapter" }).last();
   await expect(chapter.getByRole("heading", { name: "Browser Chapter" })).toBeVisible();
