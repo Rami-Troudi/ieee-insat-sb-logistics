@@ -1,13 +1,21 @@
-import type { ReservationDTO } from "../shared/contracts";
-import { pagination } from "../shared/contracts";
+import type { BorrowerHistory, ExtensionDTO, ReservationDTO } from "../shared/contracts";
+import { PICKUP_GRACE_MS, pagination } from "../shared/contracts";
 export type { ReservationDTO } from "../shared/contracts";
 import { DateTime } from "luxon";
 import type { Client, InArgs, InStatement, ResultSet } from "@libsql/client";
 import type { Env, CurrentUser } from "./env";
 import { DomainError } from "./security";
+import { closeExtension, latestExtensions } from "./extensions";
+import { reportDamage, type DamagedUnit, type DamageInput } from "./damage";
+import { borrowerHistories } from "./insights";
+import { isImportant } from "./notification-types";
+import { deliverPushNotifications } from "./push";
+import { availableQuantity, currentStock, forgetStock, freeUnits, loadStock } from "./stock";
 
 export const DISPLAY_TIME_ZONE = "Africa/Tunis";
 const DUPLICATE_SCAN_WINDOW_MS = 3_000;
+const MAX_WAITING_REQUESTS = 5;
+const MAX_REQUESTS_PER_DAY = 20;
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
 const opaqueToken = () =>
   [...crypto.getRandomValues(new Uint8Array(32))]
@@ -18,7 +26,11 @@ type WriteTransaction = Awaited<ReturnType<Client["transaction"]>>;
 export type SqlExecutor = Pick<WriteTransaction, "execute">;
 type SqlArg = string | number | boolean | bigint | Uint8Array | null;
 
-async function rows<T>(executor: SqlExecutor, sql: string, args: SqlArg[] = []): Promise<T[]> {
+export async function rows<T>(
+  executor: SqlExecutor,
+  sql: string,
+  args: SqlArg[] = []
+): Promise<T[]> {
   const result: ResultSet = await executor.execute({ sql, args: args as InArgs } as InStatement);
   return result.rows as unknown as T[];
 }
@@ -32,6 +44,7 @@ export async function write<T>(env: Env, operation: (transaction: WriteTransacti
   try {
     const result = await operation(transaction);
     await transaction.commit();
+    forgetStock(env);
     return result;
   } catch (error) {
     await transaction.rollback().catch(() => undefined);
@@ -41,7 +54,7 @@ export async function write<T>(env: Env, operation: (transaction: WriteTransacti
   }
 }
 
-function audit(
+export function audit(
   tx: SqlExecutor,
   actorId: string,
   entityType: string,
@@ -68,48 +81,74 @@ function auditSystem(
   });
 }
 
-async function notify(
+/** Three statements however many people are told, because each one is a trip to the database. */
+async function tell(
+  tx: SqlExecutor,
+  recipients: { where: string; args: SqlArg[] },
+  type: string,
+  title: string,
+  message: string,
+  reservationId: string | null
+) {
+  // Every notification of this event starts with the same id, followed by the person's.
+  const event = id("notification");
+  await tx.execute({
+    sql: `INSERT INTO notifications(id,user_id,type,title,message,reservation_id,created_at)
+          SELECT ?||':'||id,id,?,?,?,?,? FROM user WHERE ${recipients.where}`,
+    args: [event, type, title, message, reservationId, Date.now(), ...recipients.args],
+  });
+  if (!isImportant(type)) return;
+  const sent = "id>=? AND id<?";
+  const range = [`${event}:`, `${event};`];
+  await tx.execute({
+    sql: `INSERT INTO notification_emails(notification_id,status,attempts,next_attempt_at)
+          SELECT id,'PENDING',0,0 FROM notifications WHERE ${sent}`,
+    args: range,
+  });
+  await tx.execute({
+    sql: `INSERT INTO notification_pushes(notification_id,subscription_id)
+          SELECT n.id,s.id FROM notifications n JOIN push_subscriptions s ON s.user_id=n.user_id
+           WHERE n.${sent.replace("AND id", "AND n.id")}`,
+    args: range,
+  });
+}
+
+export const notify = (
   tx: SqlExecutor,
   userId: string,
   type: string,
   title: string,
   message: string,
   reservationId: string | null = null
-) {
-  const notifId = id("notification");
-  const now = Date.now();
-  await tx.execute({
-    sql: "INSERT INTO notifications(id,user_id,type,title,message,reservation_id,created_at) VALUES(?,?,?,?,?,?,?)",
-    args: [notifId, userId, type, title, message, reservationId, now],
-  });
-  const emailEligible = [
-    "RESERVATION_APPROVED",
-    "RESERVATION_DECLINED",
-    "RETURN_DUE_SOON",
-    "RETURN_OVERDUE",
-    "PICKUP_EXPIRED",
-  ];
-  if (emailEligible.includes(type)) {
-    await tx.execute({
-      sql: "INSERT OR IGNORE INTO notification_emails(notification_id,status,attempts,next_attempt_at) VALUES(?,'PENDING',0,0)",
-      args: [notifId],
-    });
-  }
-}
+) => tell(tx, { where: "id=?", args: [userId] }, type, title, message, reservationId);
 
-async function notifyBoard(
+export const notifyBoard = (
   tx: SqlExecutor,
   type: string,
   title: string,
   message: string,
   reservationId: string
-) {
-  const boardUsers = await rows<{ id: string }>(
+) =>
+  tell(
     tx,
-    "SELECT id FROM user WHERE role IN ('BOARD','SUPERADMIN')"
+    { where: "role IN ('BOARD','SUPERADMIN') AND disabled_at IS NULL", args: [] },
+    type,
+    title,
+    message,
+    reservationId
   );
-  for (const user of boardUsers) await notify(tx, user.id, type, title, message, reservationId);
+
+export async function describeLines(tx: SqlExecutor, reservationId: string) {
+  const lines = await rows<{ name: string; quantity: number }>(
+    tx,
+    "SELECT e.name,l.quantity FROM reservation_lines l JOIN equipment_items e ON e.id=l.equipment_item_id WHERE l.reservation_id=? ORDER BY e.name",
+    [reservationId]
+  );
+  return lines.map((line) => `${Number(line.quantity)} × ${line.name}`).join(", ");
 }
+
+export const shortTime = (timestamp: number) =>
+  DateTime.fromMillis(timestamp, { zone: DISPLAY_TIME_ZONE }).toFormat("ccc, d LLL 'at' HH:mm");
 
 interface AvailableAsset {
   id: string;
@@ -143,54 +182,36 @@ export async function findAvailableAssets(
   );
 }
 
-export async function availableQuantity(
-  tx: SqlExecutor,
-  equipmentId: string,
-  pickupAt: number,
-  returnAt: number,
-  excludeReservationId = ""
-) {
-  const capacity = await one<{ count: number }>(
-    tx,
-    "SELECT COUNT(*) AS count FROM assets a JOIN equipment_items e ON e.id=a.equipment_item_id WHERE a.equipment_item_id=? AND a.active=1 AND e.active=1 AND a.state NOT IN ('OUT_OF_SERVICE','RETIRED')",
-    [equipmentId]
-  );
-  const loans = await rows<{
-    id: string;
-    pickup_at: number;
-    return_at: number;
-    quantity: number;
-    returned: number;
-    borrowed: number;
-  }>(
-    tx,
-    "SELECT r.id,r.pickup_at,r.return_at,l.quantity,(SELECT COUNT(*) FROM reservation_assets ra WHERE ra.reservation_line_id=l.id AND ra.state='RETURNED') AS returned,(SELECT COUNT(*) FROM reservation_assets ra WHERE ra.reservation_line_id=l.id AND ra.state='BORROWED') AS borrowed FROM reservations r JOIN reservation_lines l ON l.reservation_id=r.id WHERE l.equipment_item_id=? AND r.id<>? AND (r.status='APPROVED' OR EXISTS (SELECT 1 FROM reservation_assets ra WHERE ra.reservation_line_id=l.id AND ra.state='BORROWED'))",
-    [equipmentId, excludeReservationId]
-  );
+/** Usable units, and the most that approved and late loans need at the same time. */
+export async function capacityAndDemand(tx: SqlExecutor, equipmentItemId: string) {
+  const { units, loans } = (await loadStock(tx, equipmentItemId)).get(equipmentItemId) ?? {
+    units: 0,
+    loans: [],
+  };
+  const now = Date.now();
   const events: Array<{ time: number; delta: number }> = [];
+  let lateUnits = 0;
   for (const loan of loans) {
-    const overlaps = Number(loan.pickup_at) < returnAt && pickupAt < Number(loan.return_at);
-    const held = overlaps
-      ? Math.max(Number(loan.borrowed), Number(loan.quantity) - Number(loan.returned))
-      : Number(loan.borrowed);
-    if (!held) continue;
-    events.push({
-      time: overlaps ? Math.max(pickupAt, Number(loan.pickup_at)) : pickupAt,
-      delta: held,
-    });
-    events.push({
-      time: overlaps ? Math.min(returnAt, Number(loan.return_at)) : returnAt,
-      delta: -held,
-    });
+    if (loan.returnAt <= now) {
+      // Late units have no known return date, so they stay missing from now on.
+      lateUnits += loan.borrowed;
+      continue;
+    }
+    const held = Math.max(loan.borrowed, loan.quantity - loan.returned);
+    if (held <= 0) continue;
+    events.push({ time: loan.pickupAt, delta: held });
+    events.push({ time: loan.returnAt, delta: -held });
   }
+
   events.sort((a, b) => a.time - b.time || a.delta - b.delta);
-  let used = 0,
-    peak = 0;
+  let used = lateUnits;
+  let peak = lateUnits;
   for (const event of events) {
     used += event.delta;
     peak = Math.max(peak, used);
   }
-  return Math.max(0, Number(capacity?.count ?? 0) - peak);
+
+  return { capacity: units, demand: peak };
 }
 
 export async function assertCanReduceCapacity(
@@ -200,57 +221,13 @@ export async function assertCanReduceCapacity(
   actionDescription: string
 ) {
   if (reductionCount <= 0) return;
-
-  const currentCapacityRow = await one<{ count: number }>(
-    tx,
-    "SELECT COUNT(*) AS count FROM assets a JOIN equipment_items e ON e.id=a.equipment_item_id WHERE a.equipment_item_id=? AND a.active=1 AND e.active=1 AND a.state NOT IN ('OUT_OF_SERVICE','RETIRED')",
-    [equipmentItemId]
-  );
-  const currentCapacity = Number(currentCapacityRow?.count ?? 0);
-  const newCapacity = Math.max(0, currentCapacity - reductionCount);
-
-  const loans = await rows<{
-    id: string;
-    pickup_at: number;
-    return_at: number;
-    quantity: number;
-    returned: number;
-    borrowed: number;
-  }>(
-    tx,
-    "SELECT r.id, r.pickup_at, r.return_at, l.quantity, " +
-      "(SELECT COUNT(*) FROM reservation_assets ra WHERE ra.reservation_line_id=l.id AND ra.state='RETURNED') AS returned, " +
-      "(SELECT COUNT(*) FROM reservation_assets ra WHERE ra.reservation_line_id=l.id AND ra.state='BORROWED') AS borrowed " +
-      "FROM reservations r " +
-      "JOIN reservation_lines l ON l.reservation_id=r.id " +
-      "WHERE l.equipment_item_id=? AND (r.status='APPROVED' OR EXISTS (SELECT 1 FROM reservation_assets ra WHERE ra.reservation_line_id=l.id AND ra.state='BORROWED'))",
-    [equipmentItemId]
-  );
-
-  const now = Date.now();
-  const events: Array<{ time: number; delta: number }> = [];
-  for (const loan of loans) {
-    const returnAt = Number(loan.return_at);
-    if (returnAt <= now && Number(loan.borrowed) === 0) continue;
-    const held = Math.max(Number(loan.borrowed), Number(loan.quantity) - Number(loan.returned));
-    if (held <= 0) continue;
-    events.push({ time: Number(loan.pickup_at), delta: held });
-    events.push({ time: returnAt, delta: -held });
-  }
-
-  events.sort((a, b) => a.time - b.time || a.delta - b.delta);
-  let used = 0;
-  let peak = 0;
-  for (const event of events) {
-    used += event.delta;
-    peak = Math.max(peak, used);
-  }
-
+  const { capacity, demand: peak } = await capacityAndDemand(tx, equipmentItemId);
+  const newCapacity = Math.max(0, capacity - reductionCount);
   if (newCapacity < peak) {
     throw new DomainError(
       409,
       "RESERVATION_CONFLICT",
-      `Cannot ${actionDescription} because an approved reservation requires ${peak} units during this period and only ${newCapacity} usable units would remain.`
+      `Cannot ${actionDescription} because approved or late loans need ${peak} units at the same time and only ${newCapacity} usable units would remain.`
     );
   }
 }
@@ -289,22 +266,31 @@ export interface CatalogueItem {
 }
 
 export async function listCatalogue(env: Env, pickupAt: number, returnAt: number) {
-  const items = await rows<Omit<CatalogueItem, "available">>(
-    env.CLIENT as unknown as SqlExecutor,
-    "SELECT id,name,description,category,image_url AS imageUrl FROM equipment_items WHERE active=1 ORDER BY category,name"
-  );
-  return Promise.all(
-    items.map(async (item) => ({
-      ...item,
-      available:
-        (await availableQuantity(
-          env.CLIENT as unknown as SqlExecutor,
-          item.id,
-          pickupAt,
-          returnAt
-        )) > 0,
-    }))
-  );
+  const [items, stock] = await Promise.all([
+    rows<Omit<CatalogueItem, "available">>(
+      env.CLIENT,
+      "SELECT id,name,description,category,image_url AS imageUrl FROM equipment_items WHERE active=1 ORDER BY category,name"
+    ),
+    currentStock(env),
+  ]);
+  return items.map((item) => ({
+    ...item,
+    available: freeUnits(stock, item.id, pickupAt, returnAt) > 0,
+  }));
+}
+
+/** Answers only yes/no so borrowers never receive the stock count. */
+export async function checkSelection(
+  env: Env,
+  pickupAt: number,
+  returnAt: number,
+  items: Array<{ equipmentItemId: string; quantity: number }>
+) {
+  const stock = await currentStock(env);
+  return items.map(({ equipmentItemId, quantity }) => {
+    const free = freeUnits(stock, equipmentItemId, pickupAt, returnAt);
+    return { equipmentItemId, available: quantity <= free, canAddMore: quantity < free };
+  });
 }
 
 interface ReservationRow {
@@ -322,6 +308,7 @@ interface ReservationRow {
   note: string | null;
   status: "PENDING" | "APPROVED" | "DECLINED" | "CANCELLED" | "COMPLETED";
   created_at: number;
+  decline_reason: string | null;
 }
 
 interface ReservationLineRow {
@@ -370,6 +357,7 @@ export async function finalizeReservationIfFinished(
   const totalRequested = Number(reservation.total_requested);
   const collectedCount = Number(reservation.collected_count);
 
+  if (collectedCount > 0 && borrowedCount === 0) await closeExtension(tx, reservationId, now);
   let shouldComplete = false;
 
   // 1. If all requested units were collected and all are returned -> COMPLETED immediately
@@ -416,7 +404,7 @@ async function releaseUncollectedAssets(tx: SqlExecutor, reservationId: string, 
 }
 
 async function expireUncollectedReservationsTx(tx: SqlExecutor, now: number, deadline = Infinity) {
-  const cutoff = now - 30 * 60_000;
+  const cutoff = now - PICKUP_GRACE_MS;
   const candidates = await rows<{
     id: string;
     requested_by_user_id: string;
@@ -443,16 +431,27 @@ async function expireUncollectedReservationsTx(tx: SqlExecutor, now: number, dea
       args: [now, now, r.id],
     });
     await releaseUncollectedAssets(tx, r.id, now);
-    await notify(
-      tx,
-      r.requested_by_user_id,
-      "PICKUP_EXPIRED",
-      "Pickup window expired",
-      "Your reservation was cancelled because equipment was not collected within 30 minutes of the scheduled pickup.",
-      r.id
-    );
+    const unanswered = r.status === "PENDING";
+    if (unanswered)
+      await notify(
+        tx,
+        r.requested_by_user_id,
+        "REQUEST_EXPIRED",
+        "Request not answered in time",
+        "The Board did not answer your request before the pickup time, so it was closed. Please send a new request or contact the Board.",
+        r.id
+      );
+    else
+      await notify(
+        tx,
+        r.requested_by_user_id,
+        "PICKUP_EXPIRED",
+        "Pickup window expired",
+        "Your reservation was cancelled because equipment was not collected within 30 minutes of the scheduled pickup.",
+        r.id
+      );
     await auditSystem(tx, "RESERVATION", r.id, "RESERVATION_CANCELLED", {
-      reason: "MISSED_PICKUP_30_MIN",
+      reason: unanswered ? "NO_BOARD_ANSWER" : "MISSED_PICKUP_30_MIN",
       pickupClosedAt: now,
     });
     expiredCount++;
@@ -495,19 +494,27 @@ export async function getReservation(
   return (await getReservations(env, [reservationId], includeAssets))[0] ?? null;
 }
 
+const NO_HISTORY: BorrowerHistory = { loans: 0, late: 0, damaged: 0 };
+
+/** `includeAssets` is the Board's view: unit labels and the borrower's history. */
 async function getReservations(
   env: Env,
   ids: string[],
   includeAssets = false
 ): Promise<ReservationDTO[]> {
   if (!ids.length) return [];
-  const executor = env.CLIENT as unknown as SqlExecutor;
+  const executor = env.CLIENT;
   const placeholders = ids.map(() => "?").join(",");
   const reservations = await rows<ReservationRow>(
     executor,
     `SELECT r.id,r.requested_by_user_id,u.name AS requester_name,u.email AS requester_email,
             r.borrower_type,r.borrower_user_id,r.chapter_id,bu.name AS borrower_name,ch.name AS chapter_name,
-            r.pickup_at,r.return_at,r.note,r.status,r.created_at
+            r.pickup_at,r.return_at,r.note,r.status,r.created_at,
+            CASE WHEN r.status='DECLINED' THEN (
+              SELECT json_extract(ae.data,'$.reason') FROM audit_events ae
+               WHERE ae.entity_type='RESERVATION' AND ae.entity_id=r.id
+                 AND ae.action='RESERVATION_DECLINED' LIMIT 1
+            ) END AS decline_reason
        FROM reservations r
        INNER JOIN user u ON u.id=r.requested_by_user_id
        LEFT JOIN user bu ON bu.id=r.borrower_user_id
@@ -533,17 +540,34 @@ async function getReservations(
     group.push(line);
     grouped.set(line.reservation_id, group);
   }
+  const extensions = await latestExtensions(executor, ids);
+  const histories = includeAssets
+    ? await borrowerHistories(
+        executor,
+        reservations.map((reservation) => reservation.requested_by_user_id)
+      )
+    : null;
   const byId = new Map(reservations.map((reservation) => [reservation.id, reservation]));
   return ids.flatMap((id) => {
     const reservation = byId.get(id);
-    return reservation ? [reservationDto(reservation, grouped.get(id) ?? [], includeAssets)] : [];
+    if (!reservation) return [];
+    const dto = reservationDto(
+      reservation,
+      grouped.get(id) ?? [],
+      includeAssets,
+      extensions.get(id) ?? null
+    );
+    if (histories)
+      dto.borrowerHistory = histories.get(reservation.requested_by_user_id) ?? NO_HISTORY;
+    return [dto];
   });
 }
 
 function reservationDto(
   reservation: ReservationRow,
   lineRows: ReservationLineRow[],
-  includeAssets: boolean
+  includeAssets: boolean,
+  extension: ExtensionDTO | null
 ): ReservationDTO {
   const grouped = new Map<string, ReservationDTO["items"][number]>();
   const assignmentStates: string[] = [];
@@ -618,6 +642,8 @@ function reservationDto(
     pickupAt: new Date(Number(reservation.pickup_at)).toISOString(),
     returnAt: new Date(Number(reservation.return_at)).toISOString(),
     note: reservation.note,
+    declineReason: reservation.decline_reason,
+    extension,
     status: reservation.status,
     derivedStatus,
     collectedCount,
@@ -634,7 +660,7 @@ export async function listReservations(
 ) {
   const { offset, limit } = pagination(options.offset, options.limit);
   const ids = await rows<{ id: string }>(
-    env.CLIENT as unknown as SqlExecutor,
+    env.CLIENT,
     "SELECT id FROM reservations WHERE requested_by_user_id=? ORDER BY pickup_at DESC,id LIMIT ? OFFSET ?",
     [ownerId, limit, offset]
   );
@@ -646,22 +672,34 @@ export async function listReservations(
 
 export async function listBoardReservations(
   env: Env,
-  options: { offset?: number; limit?: number; start?: number; end?: number } = {}
+  options: {
+    offset?: number;
+    limit?: number;
+    start?: number;
+    end?: number;
+    /** Open: still needs the Board. Past: finished, declined or cancelled, newest first. */
+    state?: "open" | "past";
+  } = {}
 ) {
   const { limit, offset } = pagination(options.offset, options.limit);
-  let sql = "SELECT id FROM reservations";
+  const conditions: string[] = [];
   const args: (string | number)[] = [];
+  if (options.state)
+    conditions.push(`status ${options.state === "open" ? "" : "NOT"} IN ('PENDING','APPROVED')`);
 
   if (options.start !== undefined && options.end !== undefined) {
-    sql += " WHERE pickup_at < ? AND ? < return_at";
+    conditions.push("pickup_at < ? AND ? < return_at");
     args.push(options.end, options.start);
   }
-
-  sql +=
-    " ORDER BY CASE status WHEN 'PENDING' THEN 0 WHEN 'APPROVED' THEN 1 ELSE 2 END, pickup_at ASC,id LIMIT ? OFFSET ?";
+  const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
+  const order =
+    options.state === "past"
+      ? "pickup_at DESC"
+      : "CASE status WHEN 'PENDING' THEN 0 WHEN 'APPROVED' THEN 1 ELSE 2 END, pickup_at ASC";
+  const sql = `SELECT id FROM reservations${where} ORDER BY ${order},id LIMIT ? OFFSET ?`;
   args.push(limit, offset);
 
-  const ids = await rows<{ id: string }>(env.CLIENT as unknown as SqlExecutor, sql, args);
+  const ids = await rows<{ id: string }>(env.CLIENT, sql, args);
   return getReservations(
     env,
     ids.map(({ id }) => id),
@@ -712,6 +750,26 @@ export async function createReservation(
 
   const reservationId = id("reservation");
   await write(env, async (tx) => {
+    // Each request notifies the whole Board, so one person cannot send them without end.
+    const sent = await one<{ waiting: number; today: number }>(
+      tx,
+      `SELECT COUNT(CASE WHEN status='PENDING' THEN 1 END) AS waiting,
+              COUNT(CASE WHEN created_at>? THEN 1 END) AS today
+         FROM reservations WHERE requested_by_user_id=?`,
+      [Date.now() - 86_400_000, actor.id]
+    );
+    if (Number(sent?.waiting) >= MAX_WAITING_REQUESTS)
+      throw new DomainError(
+        429,
+        "TOO_MANY_REQUESTS",
+        `You already have ${MAX_WAITING_REQUESTS} requests waiting for the Board. Cancel one, or wait for an answer.`
+      );
+    if (Number(sent?.today) >= MAX_REQUESTS_PER_DAY)
+      throw new DomainError(
+        429,
+        "TOO_MANY_REQUESTS",
+        "You have sent many requests today. Please try again tomorrow or contact the Board."
+      );
     for (const line of input.items) {
       const equipment = await one<{ id: string }>(
         tx,
@@ -777,7 +835,7 @@ export async function createReservation(
       tx,
       "NEW_RESERVATION",
       "New reservation",
-      `${actor.name} submitted a reservation.`,
+      `${actor.name} requested ${await describeLines(tx, reservationId)}, from ${shortTime(input.pickupAt)} to ${shortTime(input.returnAt)}. Please approve or decline it.`,
       reservationId
     );
   });
@@ -790,6 +848,14 @@ export async function refreshReturnNotificationsForUser(
   now = Date.now(),
   deadline = Infinity
 ) {
+  // Most of the time nothing is due, and then nothing needs to be locked.
+  const due = await one(
+    env.CLIENT,
+    `SELECT 1 FROM reservations r JOIN reservation_assets ra ON ra.reservation_id=r.id
+      WHERE r.requested_by_user_id=? AND r.status='APPROVED' AND ra.state='BORROWED' AND r.return_at<=? LIMIT 1`,
+    [userId, now + 60 * 60_000]
+  );
+  if (!due) return 0;
   return write(env, async (tx) => {
     const activeLoans = await rows<{ id: string; return_at: number; borrowed_count: number }>(
       tx,
@@ -831,8 +897,8 @@ export async function refreshReturnNotificationsForUser(
       } else if (returnAt <= now) {
         const priorOverdue = await one<{ id: string }>(
           tx,
-          "SELECT id FROM notifications WHERE user_id=? AND reservation_id=? AND type='RETURN_OVERDUE' AND created_at>=? LIMIT 1",
-          [userId, loan.id, todayStart]
+          "SELECT id FROM notifications WHERE user_id=? AND reservation_id=? AND type='RETURN_OVERDUE' AND created_at>=? AND message LIKE ? LIMIT 1",
+          [userId, loan.id, todayStart, `%${dueLabel}%`]
         );
         if (!priorOverdue) {
           await notify(
@@ -847,6 +913,25 @@ export async function refreshReturnNotificationsForUser(
           );
           created++;
         }
+        const boardAlerted = await one<{ id: string }>(
+          tx,
+          "SELECT id FROM notifications WHERE reservation_id=? AND type='BOARD_RETURN_OVERDUE' AND message LIKE ? LIMIT 1",
+          [loan.id, `%${dueLabel}%`]
+        );
+        if (!boardAlerted) {
+          const borrower = await one<{ name: string; phone: string | null }>(
+            tx,
+            "SELECT name,phone FROM user WHERE id=?",
+            [userId]
+          );
+          await notifyBoard(
+            tx,
+            "BOARD_RETURN_OVERDUE",
+            "Equipment not returned",
+            `${borrower?.name ?? "A borrower"}${borrower?.phone ? ` (${borrower.phone})` : ""} has not returned everything. ${Number(loan.borrowed_count)} item(s) were due back ${dueLabel}.`,
+            loan.id
+          );
+        }
       }
     }
     return created;
@@ -859,7 +944,7 @@ export async function refreshAllReturnNotifications(
   deadline = Infinity
 ) {
   const borrowers = await rows<{ user_id: string }>(
-    env.CLIENT as unknown as SqlExecutor,
+    env.CLIENT,
     "SELECT DISTINCT r.requested_by_user_id AS user_id " +
       "FROM reservations r " +
       "INNER JOIN reservation_assets ra ON ra.reservation_id=r.id " +
@@ -898,7 +983,7 @@ export async function approveReservation(
         "RESERVATION_CONFLICT",
         "Only a pending reservation can be approved."
       );
-    if (Date.now() >= Number(reservation.pickup_at) + 30 * 60_000)
+    if (Date.now() >= Number(reservation.pickup_at) + PICKUP_GRACE_MS)
       throw new DomainError(409, "PICKUP_EXPIRED", "The first pickup deadline has expired.");
     await checkQuantities(
       tx,
@@ -932,7 +1017,13 @@ export async function approveReservation(
   return getReservation(env, reservationId, true);
 }
 
-export async function declineReservation(env: Env, actor: CurrentUser, reservationId: string) {
+export async function declineReservation(
+  env: Env,
+  actor: CurrentUser,
+  reservationId: string,
+  reason?: string
+) {
+  const cleanReason = reason?.trim() || null;
   await write(env, async (tx) => {
     const reservation = await one<{ status: string; requested_by_user_id: string }>(
       tx,
@@ -950,13 +1041,16 @@ export async function declineReservation(env: Env, actor: CurrentUser, reservati
       sql: "UPDATE reservations SET status='DECLINED',updated_at=? WHERE id=?",
       args: [Date.now(), reservationId],
     });
-    await audit(tx, actor.id, "RESERVATION", reservationId, "RESERVATION_DECLINED");
+    await audit(tx, actor.id, "RESERVATION", reservationId, "RESERVATION_DECLINED", {
+      reason: cleanReason,
+    });
     await notify(
       tx,
       reservation.requested_by_user_id,
       "RESERVATION_DECLINED",
       "Reservation declined",
-      "The Board declined your equipment reservation.",
+      "The Board declined your equipment reservation." +
+        (cleanReason ? ` Reason: ${cleanReason}` : ""),
       reservationId
     );
   });
@@ -1141,7 +1235,7 @@ export async function rescheduleReservation(
         "RESERVATION_CONFLICT",
         "Only an approved reservation can be rescheduled."
       );
-    if (Date.now() >= Number(reservation.pickup_at) + 30 * 60_000)
+    if (Date.now() >= Number(reservation.pickup_at) + PICKUP_GRACE_MS)
       throw new DomainError(409, "PICKUP_EXPIRED", "The first pickup deadline has expired.");
     const pickedUp = await one<{ count: number }>(
       tx,
@@ -1259,7 +1353,7 @@ async function collectMaterial(
     "SELECT COUNT(*) AS count FROM reservation_assets WHERE reservation_id=? AND actual_pickup_at IS NOT NULL",
     [reservationId]
   );
-  if (!Number(priorPickup?.count) && timestamp >= Number(reservation.pickup_at) + 30 * 60_000)
+  if (!Number(priorPickup?.count) && timestamp >= Number(reservation.pickup_at) + PICKUP_GRACE_MS)
     throw new DomainError(409, "PICKUP_EXPIRED", "The first pickup deadline has expired.");
   const asset = await one<{
     equipment_item_id: string;
@@ -1345,6 +1439,173 @@ export async function handoverReservation(
     );
     return { ok: true, handedOverCount: assetIds.length };
   });
+}
+
+/** Records a whole handover from one reservation QR scan, by quantity rather than by label. */
+export async function recordHandover(
+  env: Env,
+  actor: CurrentUser,
+  reservationId: string,
+  operation: "GIVE" | "RETURN",
+  quantities?: Record<string, number>,
+  damage?: DamageInput
+) {
+  if (damage && operation !== "RETURN")
+    throw new DomainError(400, "VALIDATION", "Damage is recorded when equipment comes back.");
+  await write(env, async (tx) => {
+    const reservation = await one<{
+      requested_by_user_id: string;
+      requester_name: string;
+      return_at: number;
+    }>(
+      tx,
+      "SELECT r.requested_by_user_id,u.name AS requester_name,r.return_at FROM reservations r JOIN user u ON u.id=r.requested_by_user_id WHERE r.id=?",
+      [reservationId]
+    );
+    if (!reservation) throw new DomainError(404, "NOT_FOUND", "Reservation not found.");
+    const lines = await rows<{
+      id: string;
+      equipment_item_id: string;
+      name: string;
+      quantity: number;
+      collected: number;
+      borrowed: number;
+    }>(
+      tx,
+      `SELECT l.id,l.equipment_item_id,e.name,l.quantity,
+        (SELECT COUNT(*) FROM reservation_assets ra WHERE ra.reservation_line_id=l.id AND ra.actual_pickup_at IS NOT NULL) AS collected,
+        (SELECT COUNT(*) FROM reservation_assets ra WHERE ra.reservation_line_id=l.id AND ra.state='BORROWED') AS borrowed
+       FROM reservation_lines l JOIN equipment_items e ON e.id=l.equipment_item_id
+       WHERE l.reservation_id=? ORDER BY e.name`,
+      [reservationId]
+    );
+    if (quantities && Object.keys(quantities).some((key) => !lines.some((line) => line.id === key)))
+      throw new DomainError(400, "VALIDATION", "An item is not part of this reservation.");
+
+    const timestamp = Date.now();
+    const done: string[] = [];
+    const left: string[] = [];
+    const damagedUnits: DamagedUnit[] = [];
+    for (const line of lines) {
+      const outstanding =
+        operation === "GIVE"
+          ? Number(line.quantity) - Number(line.collected)
+          : Number(line.borrowed);
+      const count = quantities ? (quantities[line.id] ?? 0) : outstanding;
+      if (count > outstanding)
+        throw new DomainError(
+          409,
+          "QUANTITY_REACHED",
+          `Only ${outstanding} × ${line.name} can be recorded. Refresh and try again.`
+        );
+      if (count < outstanding) left.push(`${outstanding - count} × ${line.name}`);
+      if (!count) continue;
+      done.push(`${count} × ${line.name}`);
+
+      if (operation === "GIVE") {
+        const units = await rows<{ id: string }>(
+          tx,
+          `SELECT a.id FROM assets a
+            WHERE a.equipment_item_id=? AND a.active=1 AND a.state IN ('AVAILABLE','RESERVED')
+              AND NOT EXISTS (SELECT 1 FROM reservation_assets ra WHERE ra.asset_id=a.id
+                AND (ra.state='BORROWED' OR ra.reservation_id=?))
+            ORDER BY a.asset_code LIMIT ?`,
+          [line.equipment_item_id, reservationId, count]
+        );
+        if (units.length < count)
+          throw new DomainError(
+            409,
+            "ASSET_UNAVAILABLE",
+            `Only ${units.length} × ${line.name} are in stock right now. Others may not have been returned yet.`
+          );
+        for (const unit of units)
+          await collectMaterial(tx, actor, reservationId, unit.id, timestamp);
+      } else {
+        const out = await rows<{ id: string; asset_id: string; asset_code: string }>(
+          tx,
+          "SELECT ra.id,ra.asset_id,a.asset_code FROM reservation_assets ra JOIN assets a ON a.id=ra.asset_id WHERE ra.reservation_line_id=? AND ra.state='BORROWED' ORDER BY ra.id",
+          [line.id]
+        );
+        const isDamaged = (unit: { asset_id: string }) =>
+          Boolean(damage?.assetIds.includes(unit.asset_id));
+        // Damaged units are named, so they are always among the ones coming back.
+        const units = [...out.filter(isDamaged), ...out.filter((unit) => !isDamaged(unit))].slice(
+          0,
+          count
+        );
+        for (const unit of units) {
+          if (isDamaged(unit))
+            damagedUnits.push({
+              assetId: unit.asset_id,
+              assetCode: unit.asset_code,
+              equipmentItemId: line.equipment_item_id,
+              name: line.name,
+            });
+          await tx.execute({
+            sql: "UPDATE reservation_assets SET state='RETURNED',actual_return_at=?,checked_in_by_user_id=?,updated_at=? WHERE id=? AND state='BORROWED'",
+            args: [timestamp, actor.id, timestamp, unit.id],
+          });
+          await tx.execute({
+            sql: "UPDATE assets SET state=?,last_scan_at=?,updated_at=? WHERE id=? AND state='BORROWED'",
+            args: [
+              isDamaged(unit) ? "OUT_OF_SERVICE" : "AVAILABLE",
+              timestamp,
+              timestamp,
+              unit.asset_id,
+            ],
+          });
+          await audit(tx, actor.id, "ASSET", unit.asset_id, "ASSET_RETURNED", {
+            reservationId,
+            ...(isDamaged(unit) ? { damaged: true } : {}),
+          });
+        }
+      }
+    }
+    if (!done.length)
+      throw new DomainError(
+        409,
+        "NOTHING_TO_RECORD",
+        operation === "GIVE"
+          ? "There is nothing left to give for this reservation."
+          : "There is nothing to return for this reservation."
+      );
+
+    if (damage) {
+      if (damagedUnits.length !== new Set(damage.assetIds).size)
+        throw new DomainError(
+          409,
+          "INVALID_RETURN",
+          "A damaged item is not part of this return. Refresh and try again."
+        );
+      await reportDamage(
+        tx,
+        actor,
+        reservationId,
+        reservation.requester_name,
+        damagedUnits,
+        damage,
+        timestamp
+      );
+    }
+    if (operation === "RETURN") await finalizeReservationIfFinished(tx, reservationId, timestamp);
+    await notify(
+      tx,
+      reservation.requested_by_user_id,
+      operation === "GIVE" ? "ASSET_CHECKED_OUT" : "ASSET_RETURNED",
+      operation === "GIVE" ? "Equipment handed over" : "Equipment returned",
+      operation === "GIVE"
+        ? `You received ${done.join(", ")}. Please return by ${shortTime(Number(reservation.return_at))}.`
+        : `The Board received ${done.join(", ")}.` +
+            (left.length
+              ? ` Still to return: ${left.join(", ")}.`
+              : " Everything is back, thank you.") +
+            (damage
+              ? ` Damage noted on ${damagedUnits.map((unit) => unit.name).join(", ")}: ${damage.note}`
+              : ""),
+      reservationId
+    );
+  });
+  return getReservation(env, reservationId, true);
 }
 
 export async function scanAsset(
@@ -1559,31 +1820,31 @@ export async function boardDashboard(env: Env) {
   const { start, end } = tunisDayRange(now);
   const [pickups, returns, borrowed, overdue, nextPickups, nextReturns] = await Promise.all([
     one<{ count: number }>(
-      env.CLIENT as unknown as SqlExecutor,
+      env.CLIENT,
       "SELECT COUNT(DISTINCT r.id) AS count FROM reservations r WHERE r.status='APPROVED' AND r.pickup_at>=? AND r.pickup_at<?",
       [start, end]
     ),
     one<{ count: number }>(
-      env.CLIENT as unknown as SqlExecutor,
+      env.CLIENT,
       "SELECT COUNT(DISTINCT r.id) AS count FROM reservations r JOIN reservation_assets ra ON ra.reservation_id=r.id WHERE ra.state='BORROWED' AND r.return_at>=? AND r.return_at<?",
       [start, end]
     ),
     one<{ count: number }>(
-      env.CLIENT as unknown as SqlExecutor,
+      env.CLIENT,
       "SELECT COUNT(*) AS count FROM assets WHERE state='BORROWED' AND active=1"
     ),
     one<{ count: number }>(
-      env.CLIENT as unknown as SqlExecutor,
+      env.CLIENT,
       "SELECT COUNT(DISTINCT ra.asset_id) AS count FROM reservation_assets ra JOIN reservations r ON r.id=ra.reservation_id WHERE ra.state='BORROWED' AND r.return_at<?",
       [now]
     ),
     rows<{ id: string }>(
-      env.CLIENT as unknown as SqlExecutor,
+      env.CLIENT,
       "SELECT id FROM reservations WHERE status='APPROVED' AND pickup_at>=? ORDER BY pickup_at LIMIT 5",
       [now]
     ),
     rows<{ id: string }>(
-      env.CLIENT as unknown as SqlExecutor,
+      env.CLIENT,
       "SELECT DISTINCT r.id FROM reservations r JOIN reservation_assets ra ON ra.reservation_id=r.id WHERE ra.state='BORROWED' AND r.return_at>=? ORDER BY r.return_at LIMIT 5",
       [now]
     ),
@@ -1621,7 +1882,7 @@ export async function calendarEvents(
     throw new DomainError(400, "INVALID_TIME_RANGE", "Choose a calendar range under 93 days.");
   }
   const ids = await rows<{ id: string }>(
-    env.CLIENT as unknown as SqlExecutor,
+    env.CLIENT,
     `SELECT DISTINCT r.id FROM reservations r
        LEFT JOIN reservation_assets ra ON ra.reservation_id=r.id
       WHERE ((r.status IN ('APPROVED', 'COMPLETED') AND r.pickup_at < ? AND ? < r.return_at) OR ra.state='BORROWED')
@@ -1668,7 +1929,7 @@ export async function calendarEvents(
 export async function listBoardAudit(env: Env, options: { offset?: number; limit?: number } = {}) {
   const { offset, limit } = pagination(options.offset, options.limit);
   return rows<Record<string, unknown>>(
-    env.CLIENT as unknown as SqlExecutor,
+    env.CLIENT,
     `SELECT a.id,a.entity_type AS entityType,a.entity_id AS entityId,a.action,a.created_at AS createdAt,
             a.data,CASE WHEN a.actor_type='SYSTEM' THEN 'System · ' || a.actor_id ELSE u.name END AS actorName
        FROM audit_events a LEFT JOIN user u ON u.id=a.actor_user_id
@@ -1696,6 +1957,9 @@ export async function runReservationMaintenance(env: Env, now = Date.now()) {
     Date.now() < deadline
       ? await refreshAllReturnNotifications(env, now, deadline)
       : { notificationsCreated: 0 };
+  // Pushes are quick and sent together, so they never hold back the emails for long.
+  const pushResults =
+    Date.now() < deadline ? await deliverPushNotifications(env, now) : { sent: 0 };
   const emailResults =
     Date.now() < deadline ? await deliverNotificationEmails(env, now, deadline) : { sent: 0 };
   if (Date.now() < deadline)
@@ -1704,6 +1968,8 @@ export async function runReservationMaintenance(env: Env, now = Date.now()) {
         sql: "DELETE FROM rate_limit_buckets WHERE key_hash IN (SELECT key_hash FROM rate_limit_buckets WHERE window_start<? LIMIT 500)",
         args: [now - 24 * 60 * 60_000],
       });
+      await tx.execute({ sql: "DELETE FROM session WHERE expiresAt<?", args: [now] });
+      await tx.execute({ sql: "DELETE FROM verification WHERE expiresAt<?", args: [now] });
       await tx.execute({
         sql: "DELETE FROM idempotency_keys WHERE rowid IN (SELECT rowid FROM idempotency_keys WHERE created_at<? LIMIT 500)",
         args: [now - 7 * 24 * 60 * 60_000],
@@ -1717,5 +1983,6 @@ export async function runReservationMaintenance(env: Env, now = Date.now()) {
     expiredReservations,
     remindersCreated: reminders.notificationsCreated,
     emailsSent: emailResults.sent,
+    pushesSent: pushResults.sent,
   };
 }

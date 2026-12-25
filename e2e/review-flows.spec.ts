@@ -1,10 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { createClient } from "@libsql/client";
+import { CODE, setKnownCode, signup, update } from "./helpers";
+import { DATABASE_URL, ORIGIN, SESSIONS_PATH } from "./environment";
 
-const sessions = JSON.parse(readFileSync(".local/e2e-sessions.json", "utf8"));
-const database = () => createClient({ url: "file:" + resolve(".local/e2e.db") });
+const sessions = JSON.parse(readFileSync(SESSIONS_PATH, "utf8"));
+const database = () => createClient({ url: DATABASE_URL });
 async function login(page: Page, cookie: string) {
   await page.context().clearCookies();
   await page.context().addCookies([
@@ -18,43 +19,10 @@ async function login(page: Page, cookie: string) {
     },
   ]);
 }
-async function update(sql: string, args: Array<string | number> = []) {
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const client = database();
-    try {
-      await client.execute({ sql, args });
-      return;
-    } catch (e: unknown) {
-      if (attempt < 9 && String((e as Error)?.message ?? "").includes("SQLITE_BUSY")) {
-        await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
-        continue;
-      }
-      throw e;
-    } finally {
-      client.close();
-    }
-  }
-}
-async function signup(page: Page, name: string) {
-  const response = await page.request.post("/api/v1/auth/borrower", {
-    headers: { Origin: "http://127.0.0.1:5188" },
-    data: {
-      name,
-      email: name.replaceAll(" ", "-").toLowerCase() + "@example.test",
-      phone: "+216 12345678",
-      password: "Browser-test-password-2026",
-      membership: "IEEE",
-    },
-  });
-  expect(response.ok()).toBeTruthy();
-  return (await page.context().cookies()).find(
-    (cookie) => cookie.name === "better-auth.session_token"
-  )!;
-}
 async function requestLoan(page: Page, quantity = 1) {
   const now = Date.now();
   const response = await page.request.post("/api/v1/reservations", {
-    headers: { Origin: "http://127.0.0.1:5188" },
+    headers: { Origin: ORIGIN },
     data: {
       borrowerType: "PERSON",
       pickupAt: new Date(now + 60_000).toISOString(),
@@ -75,11 +43,12 @@ test("direct sticker links open the scanner and preserve the destination through
   await page.locator("#staff-email").fill("e2e-board@example.test");
   await page.locator("#staff-password").fill("Isolated-test-password-2026");
   await page.getByRole("button", { name: /^Sign In$/i }).click();
-  await expect(page.getByRole("heading", { name: "Scan equipment" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  await setKnownCode("e2e-board@example.test", "staff");
+  await page.getByLabel("Sign-in code").fill(CODE);
+  await expect(page.getByRole("heading", { name: "Scan reservation" })).toBeVisible();
   await expect(page).toHaveURL(/board\/scan\?token=/);
-  await expect(
-    page.getByPlaceholder("Paste reservation QR URL or material QR token...")
-  ).toHaveValue(sessions.qrToken);
+  await expect(page.getByLabel("Reservation QR link")).toHaveValue(sessions.qrToken);
 });
 
 test("borrower filters retain overdue, partial return and declined reservations", async ({
@@ -114,7 +83,7 @@ test("borrower filters retain overdue, partial return and declined reservations"
   await expect(page.getByText("Filter Meter", { exact: true })).toHaveCount(1);
 });
 
-test("notifications, quantity approval, manual pickup, QR returns and borrower history work together", async ({
+test("notifications, quantity approval, one-tap pickup, one-scan return and borrower history work together", async ({
   page,
 }) => {
   const borrowerCookie = await signup(page, "Notification Borrower");
@@ -165,10 +134,9 @@ test("notifications, quantity approval, manual pickup, QR returns and borrower h
   await login(page, sessions.boardCookie);
   await page.goto("/board/reservations");
   await article.getByRole("button", { name: "Mark as handed over" }).click();
-  await page.getByRole("checkbox", { name: "E2E-METER-01", exact: true }).check();
-  await page.getByRole("checkbox", { name: "E2E-METER-02", exact: true }).check();
-  await page.getByRole("button", { name: "Confirm handover", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Confirm equipment handover" })).not.toBeVisible();
+  await page.getByRole("button", { name: "Everything given", exact: true }).click();
+  await expect(page.getByRole("dialog").getByText(/Given to Notification Borrower/)).toBeVisible();
+  await page.keyboard.press("Escape");
   await login(page, borrowerCookie.name + "=" + borrowerCookie.value);
   await page.goto("/app/reservations");
   await page.getByRole("button", { name: /^Notifications/ }).click();
@@ -190,17 +158,15 @@ test("notifications, quantity approval, manual pickup, QR returns and borrower h
   await page.getByRole("button", { name: "Mark all as read" }).click();
   await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
   await login(page, sessions.boardCookie);
-  await update("UPDATE assets SET last_scan_at=?", [Date.now() - 4000]);
-  await page.goto("/board/scan?res=" + loan.id);
-  await page
-    .getByPlaceholder("Paste reservation QR URL or material QR token...")
-    .fill(sessions.qrToken);
-  await page.getByRole("button", { name: "Record Handover", exact: true }).click();
-  await expect(page.getByText("2/2 collected · 1/2 returned")).toBeVisible();
-  await page
-    .getByPlaceholder("Paste reservation QR URL or material QR token...")
-    .fill("http://127.0.0.1:5188/scan/" + sessions.secondQrToken);
-  await page.getByRole("button", { name: "Record Handover", exact: true }).click();
+  await page.goto("/board/scan");
+  await page.getByLabel("Reservation QR link").fill(ORIGIN + "/board/scan?res=" + loan.id);
+  await page.getByRole("button", { name: "Open reservation", exact: true }).click();
+  await expect(page.getByText("2/2 collected · 0/2 returned")).toBeVisible();
+  await page.getByRole("button", { name: "Decrease E2E Digital Multimeter" }).click();
+  await expect(page.getByRole("button", { name: "Return 1 only" })).toBeVisible();
+  await page.getByRole("button", { name: "Increase E2E Digital Multimeter" }).click();
+  await page.getByRole("button", { name: "Everything returned", exact: true }).click();
+  await expect(page.getByText("Everything is back.")).toBeVisible();
   await expect(page.getByText("2/2 collected · 2/2 returned")).toBeVisible();
   await page.goto("/board/reservations");
   await page
@@ -234,6 +200,7 @@ test("missed pickup cancellation and notifications are visible in the browser", 
 }) => {
   await signup(page, "Expired Borrower");
   const loan = await requestLoan(page);
+  await update("UPDATE reservations SET status='APPROVED' WHERE id=?", [loan.id]);
   await update("UPDATE reservations SET pickup_at=?,return_at=? WHERE id=?", [
     Date.now() - 31 * 60_000,
     Date.now() + 60_000,
@@ -333,8 +300,8 @@ test("Superadmin creates staff, changes roles, resets passwords and revokes acce
   await page.getByRole("button", { name: "Add Board Member", exact: true }).click();
   await page.getByPlaceholder("e.g. Rami Ben Ali").fill("Browser Staff");
   await page.getByPlaceholder("e.g. member@insat.ieee.tn").fill("browser-staff@example.test");
-  await page.locator("#new-board-password").fill("Browser-staff-password-2026");
-  await page.locator("#new-board-password-confirmation").fill("Browser-staff-password-2026");
+  await page.locator("#new-board-password").fill("violet-lantern-harbour");
+  await page.locator("#new-board-password-confirmation").fill("violet-lantern-harbour");
   await page.getByRole("button", { name: "Create Board Member", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Board Account Provisioned" })).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Done", exact: true }).click();
@@ -345,8 +312,8 @@ test("Superadmin creates staff, changes roles, resets passwords and revokes acce
   await row.locator("select").selectOption("BOARD");
   await expect(row.locator("select")).toHaveValue("BOARD");
   await row.getByRole("button", { name: "Set Password" }).click();
-  await page.locator("#reset-user-password").fill("Browser-reset-password-2026");
-  await page.locator("#reset-user-password-confirmation").fill("Browser-reset-password-2026");
+  await page.locator("#reset-user-password").fill("copper-meadow-whistle");
+  await page.locator("#reset-user-password-confirmation").fill("copper-meadow-whistle");
   await page.getByRole("dialog").getByRole("button", { name: "Set Password", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Set New Password" })).not.toBeVisible();
   await row.getByRole("button", { name: "Disable access" }).click();

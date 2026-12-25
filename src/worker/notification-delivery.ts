@@ -1,6 +1,8 @@
 import { DateTime } from "luxon";
+import { PICKUP_GRACE_MS } from "../shared/contracts";
 import type { Env } from "./env";
 import { one, write, DISPLAY_TIME_ZONE } from "./domain";
+import { isForBoard, notificationPath } from "./notification-types";
 import { escapeHtml, sendEmail } from "./email";
 
 type Delivery = {
@@ -30,7 +32,7 @@ function relevant(row: Delivery, now: number) {
     return (
       row.status === "APPROVED" &&
       !Number(row.collected_count) &&
-      now < Number(row.pickup_at) + 30 * 60_000 &&
+      now < Number(row.pickup_at) + PICKUP_GRACE_MS &&
       Number(row.updated_at) <= Number(row.created_at)
     );
   if (row.type === "RETURN_DUE_SOON")
@@ -41,7 +43,10 @@ function relevant(row: Delivery, now: number) {
       due <= now + 60 * 60_000 &&
       row.message.includes(label)
     );
-  if (row.type === "RETURN_OVERDUE")
+  if (row.type === "NEW_RESERVATION") return row.status === "PENDING";
+  if (row.type === "NEW_EXTENSION") return row.status === "APPROVED" && borrowed;
+  if (row.type === "REQUEST_EXPIRED") return row.status === "CANCELLED";
+  if (row.type === "RETURN_OVERDUE" || row.type === "BOARD_RETURN_OVERDUE")
     return row.status === "APPROVED" && borrowed && due <= now && row.message.includes(label);
   if (row.type === "PICKUP_EXPIRED")
     return row.status === "CANCELLED" && !Number(row.collected_count);
@@ -53,6 +58,12 @@ function relevant(row: Delivery, now: number) {
     "PICKUP_EXPIRED",
     "RESERVATION_DECLINED",
   ].includes(row.type);
+}
+
+function link(env: Env, type: string) {
+  if (!env.APP_ORIGIN) return "";
+  const url = new URL(notificationPath(type), env.APP_ORIGIN);
+  return `<p><a href="${escapeHtml(url.href)}">${isForBoard(type) ? "Open the Board workspace" : "Open my reservations"}</a></p>`;
 }
 
 export async function deliverNotificationEmails(
@@ -113,7 +124,7 @@ export async function deliverNotificationEmails(
         env,
         row.user_email!,
         row.title,
-        `<p>${escapeHtml(row.message)}</p>`,
+        `<p>${escapeHtml(row.message)}</p>${link(env, row.type)}`,
         claimed,
         Math.min(8000, deadline - Date.now())
       );

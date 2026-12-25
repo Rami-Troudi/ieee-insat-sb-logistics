@@ -1,4 +1,5 @@
 dist
+dist-server
 node_modules
 Context
 *.png

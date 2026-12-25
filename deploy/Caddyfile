@@ -1,0 +1,10 @@
+{$DOMAIN} {
+	encode zstd gzip
+	# The largest thing a page sends is one reduced photo.
+	request_body {
+		max_size 2MB
+	}
+	# Caddy replaces X-Forwarded-For with the address it really sees, so visitors cannot fake it.
+	reverse_proxy app:8080
+	header -Server
+}

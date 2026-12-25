@@ -1,0 +1,20 @@
+# Secrets, databases and local files never enter the image.
+.env*
+deploy/*.env
+.local
+.git
+.github
+.vercel
+.claude
+.vscode
+*.db*
+node_modules
+dist
+dist-server
+docs
+e2e
+Context
+graphify-out
+test-results
+playwright-report
+.playwright-cli

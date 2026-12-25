@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: "class",
   content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
   theme: {
     screens: {
@@ -51,26 +52,28 @@ export default {
           foreground: "hsl(var(--card-foreground))",
         },
         brand: {
-          blue: "var(--ieee-blue)",
-          navy: "var(--ieee-navy)",
-          cyan: "var(--ieee-cyan)",
-          violet: "var(--insat-violet)",
-        },
-        status: {
-          success: "var(--success)",
-          warning: "var(--warning)",
-          danger: "var(--danger)",
-          info: "var(--info)",
+          electric: "var(--electric)",
+          periwinkle: "var(--periwinkle)",
+          navy: "var(--brand-950)",
         },
         sidebar: {
           DEFAULT: "hsl(var(--sidebar-background))",
           foreground: "hsl(var(--sidebar-foreground))",
-          primary: "hsl(var(--sidebar-primary))",
-          "primary-foreground": "hsl(var(--sidebar-primary-foreground))",
-          accent: "hsl(var(--sidebar-accent))",
-          "accent-foreground": "hsl(var(--sidebar-accent-foreground))",
-          border: "hsl(var(--sidebar-border))",
-          ring: "hsl(var(--sidebar-ring))",
+        },
+      },
+      // Text uses lighter variants on dark surfaces, while fills keep white text readable.
+      textColor: {
+        primary: {
+          DEFAULT: "hsl(var(--primary-text))",
+          foreground: "hsl(var(--primary-foreground))",
+        },
+        secondary: {
+          DEFAULT: "hsl(var(--secondary-text))",
+          foreground: "hsl(var(--secondary-foreground))",
+        },
+        destructive: {
+          DEFAULT: "hsl(var(--destructive-text))",
+          foreground: "hsl(var(--destructive-foreground))",
         },
       },
       borderRadius: {
@@ -79,11 +82,14 @@ export default {
         DEFAULT: "var(--radius)",
         lg: "var(--radius-lg)",
         xl: "var(--radius-xl)",
+        "2xl": "var(--radius-2xl)",
         full: "var(--radius-full)",
       },
+      // Small text stays readable on phones.
+      fontSize: { xs: ["0.8125rem", "1.125rem"] },
       fontFamily: {
         sans: [
-          '"Open Sans"',
+          '"DM Sans Variable"',
           "system-ui",
           "-apple-system",
           "BlinkMacSystemFont",
@@ -91,15 +97,18 @@ export default {
           "Roboto",
           "sans-serif",
         ],
+        display: ['"Outfit Variable"', '"DM Sans Variable"', "system-ui", "sans-serif"],
+        script: ["Yellowtail", '"Brush Script MT"', "cursive"],
       },
       backgroundImage: {
-        "insat-gradient": "var(--insat-gradient)",
+        "gradient-brand": "var(--gradient-brand)",
+        "gradient-mesh": "var(--gradient-mesh)",
       },
       boxShadow: {
         xs: "0 1px 2px 0 rgb(0 0 0 / 0.05)",
         sm: "0 1px 3px 0 rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.08)",
         md: "0 4px 6px -1px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.08)",
-        elevation: "0 10px 25px -5px rgb(0 40 85 / 0.12)",
+        elevation: "0 12px 32px -8px rgb(7 15 221 / 0.35)",
       },
       keyframes: {
         "accordion-down": {

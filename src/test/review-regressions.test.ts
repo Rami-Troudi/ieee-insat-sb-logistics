@@ -1,7 +1,6 @@
 // @vitest-environment node
-import { createClient, type Client } from "@libsql/client";
+import type { Client } from "@libsql/client";
 import { serializeSignedCookie } from "better-call";
-import { readFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   expireUncollectedReservations,
@@ -9,8 +8,10 @@ import {
   deliverNotificationEmails,
 } from "../worker/domain";
 import { isAllowedOrigin } from "../worker/auth";
+import { openTestDatabase } from "./migrations";
 import { app } from "../worker/index";
 import { createDatabase } from "../worker/database";
+import { signInBorrower, signInStaff } from "./borrower-sign-in";
 import type { Env, UserRole } from "../worker/env";
 
 const origin = "https://app.test";
@@ -58,34 +59,7 @@ const sendJson = (body: unknown): RequestInit => ({
 });
 
 beforeEach(async () => {
-  client = createClient({ url: "file::memory:" });
-  await client.execute("PRAGMA foreign_keys = ON");
-  const migration = await readFile(
-    new URL("../../drizzle/0000_sb_reservations.sql", import.meta.url),
-    "utf8"
-  );
-  await client.executeMultiple(migration);
-  await client.executeMultiple(
-    await readFile(new URL("../../drizzle/0001_borrower_phone.sql", import.meta.url), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(new URL("../../drizzle/0002_quantity_reservations.sql", import.meta.url), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(new URL("../../drizzle/0003_notification_emails.sql", import.meta.url), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(new URL("../../drizzle/0004_review_invariants.sql", import.meta.url), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(new URL("../../drizzle/0005_system_audit_actor.sql", import.meta.url), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(
-      new URL("../../drizzle/0006_email_leases_and_maintenance.sql", import.meta.url),
-      "utf8"
-    )
-  );
+  client = await openTestDatabase();
   env = {
     CLIENT: client,
     DB: createDatabase(client),
@@ -158,35 +132,26 @@ describe("review regressions", () => {
     ).toBe(401);
   });
   it("Regression: privileged accounts cannot use borrower sign-in", async () => {
-    const boardResponse = await request(
-      "/api/v1/auth/borrower",
-      sendJson({
-        name: "Claimed account",
-        email: "board@example.test",
-      })
-    );
+    const boardResponse = await signInBorrower(env, request, {
+      name: "Claimed account",
+      email: "board@example.test",
+    });
     expect(boardResponse.status).toBe(403);
     const body = (await boardResponse.json()) as { error?: { code?: string } };
     expect(body.error?.code).toBe("PRIVILEGED_ACCOUNT");
 
     await seedUser("admin-priv", "SUPERADMIN");
-    const superadminResponse = await request(
-      "/api/v1/auth/borrower",
-      sendJson({
-        name: "Claimed account",
-        email: "admin-priv@example.test",
-      })
-    );
+    const superadminResponse = await signInBorrower(env, request, {
+      name: "Claimed account",
+      email: "admin-priv@example.test",
+    });
     expect(superadminResponse.status).toBe(403);
   });
   it("Regression: existing USER email borrower auth works", async () => {
-    const response = await request(
-      "/api/v1/auth/borrower",
-      sendJson({
-        name: "Updated Member Name",
-        email: "member@example.test",
-      })
-    );
+    const response = await signInBorrower(env, request, {
+      name: "Updated Member Name",
+      email: "member@example.test",
+    });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { user: { email: string; name: string } };
     expect(body.user.email).toBe("member@example.test");
@@ -595,7 +560,7 @@ describe("additional safety and database coverage", () => {
           sendJson({
             name: "Rollback Staff",
             email: "rollback@example.test",
-            password: "Rollback-password-2026",
+            password: "violet-lantern-harbour",
           }),
           admin
         )
@@ -673,20 +638,19 @@ describe("additional safety and database coverage", () => {
       (
         await request(
           "/api/v1/board/users/board/password",
-          { ...sendJson({ password: "Reset-password-2026" }), method: "PUT" },
+          { ...sendJson({ password: "violet-lantern-harbour" }), method: "PUT" },
           admin
         )
       ).status
     ).toBe(200);
     expect((await request("/api/v1/board/dashboard", {}, boardCookie)).status).toBe(401);
-    expect(
-      (
-        await request(
-          "/api/v1/auth/board-login",
-          sendJson({ email: "board@example.test", password: "Reset-password-2026" })
-        )
-      ).status
-    ).toBe(200);
+    const signedIn = await signInStaff(
+      env,
+      request,
+      "board@example.test",
+      "violet-lantern-harbour"
+    );
+    expect(signedIn.status).toBe(200);
   });
   it("notification pagination and mark-all cannot affect another user's notifications", async () => {
     for (let i = 0; i < 105; i++)
@@ -725,10 +689,9 @@ describe("additional safety and database coverage", () => {
       (await request("/api/v1/auth/borrower", sendJson({ ...profile, phone: "1".repeat(51) })))
         .status
     ).toBe(400);
-    expect(
-      (await request("/api/v1/auth/borrower", sendJson({ ...profile, phone: "+21612345678" })))
-        .status
-    ).toBe(200);
+    expect((await signInBorrower(env, request, { ...profile, phone: "+21612345678" })).status).toBe(
+      200
+    );
     expect(
       (await client.execute("SELECT membership,phone FROM user WHERE email='profile@example.test'"))
         .rows[0]
@@ -740,6 +703,11 @@ describe("additional safety and database coverage", () => {
     expect((await request(`/api/v1/reservations/${loan.id}`, {}, other)).status).toBe(404);
     expect((await request("/api/v1/board/inventory", {}, memberCookie)).status).toBe(403);
     expect((await request("/api/v1/board/users", {}, boardCookie)).status).toBe(403);
+    const staff = { name: "Made up", email: "made-up@example.test", password: "long-enough-pass" };
+    for (const cookie of ["", memberCookie, boardCookie])
+      expect([401, 403]).toContain(
+        (await request("/api/v1/board/users", sendJson(staff), cookie)).status
+      );
     env.CRON_SECRET = "test-cron-secret";
     expect((await request("/api/cron/return-reminders")).status).toBe(401);
   });
@@ -1047,7 +1015,8 @@ describe("approved October review corrections", () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("", { status: 201 }));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      expect((await deliverNotificationEmails(env)).skipped).toBe(2);
+      // The Board request, the approval and the overdue notice are all obsolete.
+      expect((await deliverNotificationEmails(env)).skipped).toBe(3);
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
@@ -1090,18 +1059,30 @@ describe("approved October review corrections", () => {
       vi.unstubAllGlobals();
     }
   });
-  it("keeps the excluded session promotion behavior unchanged", async () => {
+  it("signs an account out when its role changes, but not when it stays the same", async () => {
     const admin = await seedUser("promotion-admin", "SUPERADMIN");
-    expect(
-      (
-        await request(
-          "/api/v1/board/users/member/role",
-          { ...sendJson({ role: "SUPERADMIN" }), method: "PATCH" },
-          admin
-        )
-      ).status
-    ).toBe(200);
-    expect((await request("/api/v1/board/users", {}, memberCookie)).status).toBe(200);
+    const setRole = (role: string) =>
+      request("/api/v1/board/users/member/role", { ...sendJson({ role }), method: "PATCH" }, admin);
+    const sessions = async () =>
+      (await client.execute("SELECT COUNT(*) AS count FROM session WHERE userId='member'")).rows[0]
+        .count;
+
+    expect(await (await setRole("USER")).json()).toMatchObject({ signedOut: false });
+    expect(await sessions()).toBe(1);
+
+    // A promoted borrower has no password yet, and staff cannot use borrower sign-in.
+    expect(await (await setRole("SUPERADMIN")).json()).toMatchObject({
+      signedOut: true,
+      passwordNeeded: true,
+    });
+    expect(await sessions()).toBe(0);
+    expect((await request("/api/v1/board/users", {}, memberCookie)).status).toBe(401);
+    expect((await request("/api/v1/board/users", {}, admin)).status).toBe(200);
+
+    expect(await (await setRole("USER")).json()).toMatchObject({
+      signedOut: true,
+      passwordNeeded: false,
+    });
   });
   it("keeps automatic second-scan returns and inferred cross-reservation returns unchanged", async () => {
     const a = await createLoan();
@@ -1151,7 +1132,8 @@ describe("complete histories and transient retention", () => {
     const { listBoardReservations } = await import("../worker/domain");
     const spy = vi.spyOn(client, "execute");
     expect(await listBoardReservations(env)).toHaveLength(100);
-    expect(spy).toHaveBeenCalledTimes(3);
+    // A fixed number of queries for the page, never one per reservation.
+    expect(spy).toHaveBeenCalledTimes(5);
     spy.mockRestore();
   });
   it("paginates account and audit histories beyond the old caps", async () => {

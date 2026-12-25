@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  blob,
   check,
   index,
   integer,
@@ -339,6 +340,124 @@ export const notificationEmails = sqliteTable(
   ]
 );
 
+export const extensionRequests = sqliteTable(
+  "extension_requests",
+  {
+    id: text("id").primaryKey(),
+    reservationId: text("reservation_id")
+      .notNull()
+      .references(() => reservations.id, { onDelete: "cascade" }),
+    previousReturnAt: integer("previous_return_at").notNull(),
+    requestedReturnAt: integer("requested_return_at").notNull(),
+    status: text("status", { enum: ["PENDING", "APPROVED", "DECLINED", "CLOSED"] })
+      .notNull()
+      .default("PENDING"),
+    reason: text("reason"),
+    answeredByUserId: text("answered_by_user_id").references(() => authUsers.id, {
+      onDelete: "set null",
+    }),
+    answeredAt: integer("answered_at"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("extension_requests_reservation").on(table.reservationId, table.createdAt),
+    uniqueIndex("extension_requests_one_pending")
+      .on(table.reservationId)
+      .where(sql`${table.status} = 'PENDING'`),
+  ]
+);
+
+export const damagePhotos = sqliteTable("damage_photos", {
+  id: text("id").primaryKey(),
+  data: blob("data", { mode: "buffer" }).notNull(),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const damageReports = sqliteTable(
+  "damage_reports",
+  {
+    id: text("id").primaryKey(),
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => assets.id, { onDelete: "cascade" }),
+    reservationId: text("reservation_id")
+      .notNull()
+      .references(() => reservations.id, { onDelete: "restrict" }),
+    reportedByUserId: text("reported_by_user_id").references(() => authUsers.id, {
+      onDelete: "set null",
+    }),
+    note: text("note").notNull(),
+    photoId: text("photo_id").references(() => damagePhotos.id, { onDelete: "set null" }),
+    createdAt: integer("created_at").notNull(),
+    resolvedAt: integer("resolved_at"),
+    resolvedByUserId: text("resolved_by_user_id").references(() => authUsers.id, {
+      onDelete: "set null",
+    }),
+  },
+  (table) => [
+    uniqueIndex("damage_report_once").on(table.reservationId, table.assetId),
+    index("damage_reports_asset").on(table.assetId, table.resolvedAt),
+  ]
+);
+
+export const kits = sqliteTable("kits", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const kitItems = sqliteTable(
+  "kit_items",
+  {
+    kitId: text("kit_id")
+      .notNull()
+      .references(() => kits.id, { onDelete: "cascade" }),
+    equipmentItemId: text("equipment_item_id")
+      .notNull()
+      .references(() => equipmentItems.id, { onDelete: "cascade" }),
+    quantity: integer("quantity").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.kitId, table.equipmentItemId] }),
+    index("kit_items_equipment").on(table.equipmentItemId),
+  ]
+);
+
+export const pushSubscriptions = sqliteTable(
+  "push_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => authUsers.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [index("push_subscriptions_user").on(table.userId)]
+);
+
+export const notificationPushes = sqliteTable(
+  "notification_pushes",
+  {
+    notificationId: text("notification_id")
+      .notNull()
+      .references(() => notifications.id, { onDelete: "cascade" }),
+    subscriptionId: text("subscription_id")
+      .notNull()
+      .references(() => pushSubscriptions.id, { onDelete: "cascade" }),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: integer("next_attempt_at").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.notificationId, table.subscriptionId] }),
+    index("notification_pushes_due").on(table.nextAttemptAt),
+  ]
+);
+
 export const authSchema = {
   user: authUsers,
   session: authSessions,
@@ -360,4 +479,11 @@ export const schema = {
   auditEvents,
   idempotencyKeys,
   rateLimitBuckets,
+  extensionRequests,
+  damagePhotos,
+  damageReports,
+  kits,
+  kitItems,
+  pushSubscriptions,
+  notificationPushes,
 };

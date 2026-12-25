@@ -1,7 +1,7 @@
 import { createClient } from "@libsql/client";
 import { serializeSignedCookie } from "better-call";
 import { hashPassword } from "better-auth/crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 const url = process.env.TURSO_DATABASE_URL;
@@ -9,36 +9,21 @@ const secret = process.env.BETTER_AUTH_SECRET;
 const origin = process.env.APP_ORIGIN;
 if (
   !url?.startsWith("file:") ||
-  !url.replaceAll("\\", "/").endsWith("/.local/e2e.db") ||
+  !/\/\.local\/e2e(-[1-9])?\.db$/.test(url.replaceAll("\\", "/")) ||
   !secret ||
   !origin
 ) {
   throw new Error("E2E setup requires the isolated local database, test secret, and app origin.");
 }
 const databasePath = url.slice("file:".length);
-const sessionsPath = resolve(".local/e2e-sessions.json");
+const sessionsPath = databasePath.replace(/\.db$/, "-sessions.json");
 await mkdir(dirname(databasePath), { recursive: true });
 await rm(databasePath, { force: true });
 const client = createClient({ url });
 try {
   await client.execute("PRAGMA foreign_keys = ON");
-  await client.executeMultiple(await readFile(resolve("drizzle/0000_sb_reservations.sql"), "utf8"));
-  await client.executeMultiple(await readFile(resolve("drizzle/0001_borrower_phone.sql"), "utf8"));
-  await client.executeMultiple(
-    await readFile(resolve("drizzle/0002_quantity_reservations.sql"), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(resolve("drizzle/0003_notification_emails.sql"), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(resolve("drizzle/0004_review_invariants.sql"), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(resolve("drizzle/0005_system_audit_actor.sql"), "utf8")
-  );
-  await client.executeMultiple(
-    await readFile(resolve("drizzle/0006_email_leases_and_maintenance.sql"), "utf8")
-  );
+  for (const name of (await readdir("drizzle")).filter((file) => file.endsWith(".sql")).sort())
+    await client.executeMultiple(await readFile(resolve("drizzle", name), "utf8"));
   const now = Date.now();
   const result = {};
   for (const [id, name, role] of [

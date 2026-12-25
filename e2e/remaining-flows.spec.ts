@@ -1,8 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { createClient } from "@libsql/client";
-const sessions = JSON.parse(readFileSync(".local/e2e-sessions.json", "utf8"));
+import { signup } from "./helpers";
+import { DATABASE_URL, ORIGIN, SESSIONS_PATH } from "./environment";
+const sessions = JSON.parse(readFileSync(SESSIONS_PATH, "utf8"));
 async function login(page: Page, cookie: string) {
   await page.context().clearCookies();
   await page.context().addCookies([
@@ -16,29 +17,13 @@ async function login(page: Page, cookie: string) {
     },
   ]);
 }
-async function signup(page: Page, name: string) {
-  const response = await page.request.post("/api/v1/auth/borrower", {
-    headers: { Origin: "http://127.0.0.1:5188" },
-    data: {
-      name,
-      email: name.replaceAll(" ", "-").toLowerCase() + "@example.test",
-      phone: "+216 12345678",
-      password: "Browser-test-password-2026",
-      membership: "IEEE",
-    },
-  });
-  expect(response.ok()).toBeTruthy();
-  return (await page.context().cookies()).find(
-    (cookie) => cookie.name === "better-auth.session_token"
-  )!;
-}
 test("Board assigns project or team before declining; borrowers can cancel future reservations", async ({
   page,
 }) => {
   const cookie = await signup(page, "Chapter Borrower");
   await page.goto("/app/equipment");
   await page
-    .getByRole("button", { name: /Select item/i })
+    .getByRole("button", { name: /Add item/i })
     .first()
     .click();
   await page.getByRole("link", { name: /View selection/i }).click();
@@ -51,11 +36,17 @@ test("Board assigns project or team before declining; borrowers can cancel futur
   await article.getByLabel(/Assign project or team/).selectOption("e2e-chapter");
   await expect(article.getByText("Robotics Club").first()).toBeVisible();
   await article.getByRole("button", { name: "Decline", exact: true }).click();
+  await page.getByLabel("Reason (optional)").fill("Needed for the congress.");
+  await page.getByRole("button", { name: "Decline request", exact: true }).click();
   await expect(article.getByText("Declined", { exact: true })).toBeVisible();
   await login(page, cookie.name + "=" + cookie.value);
+  await page.goto("/app/reservations");
+  await expect(page.getByText(/declined this request: Needed for the congress\./)).toBeVisible();
+  await page.getByRole("button", { name: /^Notifications/ }).click();
+  await expect(page.getByText(/Reason: Needed for the congress\./)).toBeVisible();
   const now = Date.now();
   const response = await page.request.post("/api/v1/reservations", {
-    headers: { Origin: "http://127.0.0.1:5188" },
+    headers: { Origin: ORIGIN },
     data: {
       borrowerType: "PERSON",
       pickupAt: new Date(now + 60_000).toISOString(),
@@ -67,16 +58,15 @@ test("Board assigns project or team before declining; borrowers can cancel futur
   const reservation = await response.json();
   await page.goto("/app/reservations");
   await page.getByRole("button", { name: "Cancel reservation", exact: true }).click();
+  await page.getByRole("button", { name: "Yes, cancel it", exact: true }).click();
   await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
   expect(
     (await (await page.request.get("/api/v1/reservations/" + reservation.id)).json()).status
   ).toBe("CANCELLED");
   await login(page, sessions.boardCookie);
   await page.goto("/board/chapters");
-  await page
-    .getByPlaceholder("Chapter Name (e.g. Computer Society Chapter)")
-    .fill("Browser Chapter");
-  await page.getByPlaceholder("Short Code (e.g. CS)").fill("BROW");
+  await page.getByLabel("Chapter name").fill("Browser Chapter");
+  await page.getByLabel("Short code").fill("BROW");
   await page.getByRole("button", { name: "Add Chapter", exact: true }).click();
   const chapter = page.locator("div.p-4.rounded-xl").filter({ hasText: "Browser Chapter" }).last();
   await expect(chapter.getByRole("heading", { name: "Browser Chapter" })).toBeVisible();
@@ -90,7 +80,7 @@ test("older unread notifications remain accessible and all can be marked read", 
 }) => {
   await signup(page, "Inbox Borrower");
   const identity = await (await page.request.get("/api/v1/me")).json();
-  const db = createClient({ url: "file:" + resolve(".local/e2e.db") });
+  const db = createClient({ url: DATABASE_URL });
   try {
     await db.batch(
       Array.from({ length: 105 }, (_, i) => ({

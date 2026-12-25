@@ -1,6 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { AppBrand } from "@/components/shared/AppBrand";
+import { PhoneNotificationSwitch } from "@/components/PhoneAppCard";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,12 +17,16 @@ import {
   Compass,
   LogIn,
   LogOut,
+  Moon,
   ShieldCheck,
   ShoppingBag,
+  Sun,
   User as UserIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useEffect, useState } from "react";
+import { useTheme } from "@/lib/theme";
+import { useLive } from "@/lib/live";
+import { useEffect, useRef, useState } from "react";
 
 type Notification = {
   id: string;
@@ -31,7 +36,16 @@ type Notification = {
   createdAt: number;
 };
 
-function NotificationBell({ userId }: { userId: string }) {
+function NotificationBell({
+  userId,
+  onArrival,
+}: {
+  userId: string;
+  onArrival: (message: string) => void;
+}) {
+  const live = useLive();
+  const seen = useRef<Set<string> | null>(null);
+  const [rings, setRings] = useState(0);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -58,23 +72,37 @@ function NotificationBell({ userId }: { userId: string }) {
         if (!summary.ok) throw new Error("Could not load notifications. Please retry.");
         const counts = (await summary.json()) as { unread: number; total: number };
         if (active) {
-          setNotifications(data);
+          const known = seen.current;
+          const arrived = known ? data.filter((item) => !item.readAt && !known.has(item.id)) : [];
+          seen.current = new Set(data.map((item) => item.id));
+          if (arrived.length) {
+            setRings((count) => count + 1);
+            onArrival(
+              arrived.length === 1
+                ? arrived[0].title
+                : `${arrived.length} new notifications arrived.`
+            );
+          }
+          // Keep older pages the user already loaded; this runs on open and on every change.
+          setNotifications((current) => [
+            ...data,
+            ...current.filter((old) => !data.some((item) => item.id === old.id)),
+          ]);
           setUnreadCount(counts.unread);
           setTotal(counts.total);
           setError("");
         }
       } catch {
         if (active)
-          setError("Notifications are temporarily unavailable. They refresh every minute.");
+          setError("Notifications are temporarily unavailable. Please try again shortly.");
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 60_000);
     return () => {
       active = false;
-      window.clearInterval(timer);
     };
-  }, [userId, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new callback is no reason to reload
+  }, [userId, open, live]);
 
   const markRead = async (notification: Notification) => {
     if (notification.readAt) return;
@@ -142,9 +170,12 @@ function NotificationBell({ userId }: { userId: string }) {
         aria-label={unreadCount ? "Notifications, " + unreadCount + " unread" : "Notifications"}
         aria-expanded={open}
       >
-        <Bell className="h-5 w-5" />
+        <Bell key={rings} className={cn("h-5 w-5", rings > 0 && "ring-bell")} />
         {unreadCount > 0 && (
-          <span className="absolute right-0.5 top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-white">
+          <span
+            key={unreadCount}
+            className="pop absolute right-0.5 top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-destructive px-1 text-[11px] font-bold text-white"
+          >
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         )}
@@ -162,9 +193,10 @@ function NotificationBell({ userId }: { userId: string }) {
                 {unreadCount ? unreadCount + " unread" : "You are all caught up"}
               </p>
             </div>
-            {loading && <span className="text-[10px] text-muted-foreground">Saving…</span>}
+            {loading && <span className="text-xs text-muted-foreground">Saving…</span>}
           </div>
-          <div className="max-h-80 overflow-y-auto">
+          <PhoneNotificationSwitch />
+          <div className="max-h-[min(70dvh,32rem)] overflow-y-auto">
             {error && (
               <p role="alert" className="px-4 py-2 text-xs text-destructive">
                 {error}
@@ -175,7 +207,7 @@ function NotificationBell({ userId }: { userId: string }) {
                 type="button"
                 disabled={loading}
                 onClick={() => void markAllRead()}
-                className="px-4 py-2 text-xs text-primary"
+                className="min-h-11 px-4 text-sm font-semibold text-primary"
               >
                 Mark all as read
               </button>
@@ -198,13 +230,13 @@ function NotificationBell({ userId }: { userId: string }) {
                       <CheckCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     )}
                     <span className="min-w-0">
-                      <span className="block text-xs font-semibold text-foreground">
+                      <span className="block text-sm font-semibold text-foreground">
                         {notification.title}
                       </span>
                       <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
                         {notification.message}
                       </span>
-                      <time className="mt-1 block text-[10px] text-muted-foreground">
+                      <time className="mt-1 block text-xs text-muted-foreground">
                         {new Intl.DateTimeFormat("en-GB", {
                           timeZone: "Africa/Tunis",
                           dateStyle: "medium",
@@ -225,7 +257,7 @@ function NotificationBell({ userId }: { userId: string }) {
                 type="button"
                 disabled={loading}
                 onClick={() => void loadMore()}
-                className="px-4 py-3 text-xs text-primary"
+                className="min-h-11 px-4 text-sm font-semibold text-primary"
               >
                 Load older notifications
               </button>
@@ -243,6 +275,8 @@ export interface TopBarProps {
   cartCount?: number;
   onOpenAuth: () => void;
   onSignOut: () => void;
+  /** Something new came in while the page was open. */
+  onArrival: (message: string) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -251,11 +285,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   cartCount = 0,
   onOpenAuth,
   onSignOut,
+  onArrival,
 }) => {
   const hasBoardAccess = user?.role === "BOARD" || user?.role === "SUPERADMIN";
+  const { theme, toggle } = useTheme();
+  const nextTheme = theme === "dark" ? "light" : "dark";
+  const ThemeIcon = theme === "dark" ? Sun : Moon;
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between h-14 px-4 border-b border-border bg-card/95 backdrop-blur-sm select-none">
+    // The glass is on ::before because a filter on the header would trap the fixed mobile inbox.
+    <header className="top-bar sticky top-2 z-30 mx-2 sm:mx-4 mt-2 flex items-center justify-between h-14 px-3 sm:px-4 select-none before:absolute before:inset-0 before:-z-10 before:rounded-full before:border before:border-border before:bg-[var(--topbar)] before:backdrop-blur-lg before:backdrop-saturate-150 before:content-['']">
       {/* Mobile Brand (Compact) */}
       <div className="flex items-center gap-2 lg:hidden">
         <AppBrand to={isBoard ? "/board" : "/app"} />
@@ -264,14 +303,14 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Desktop Context Hierarchy */}
       <div className="hidden lg:flex items-center gap-3">
         {isBoard ? (
-          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground bg-surface-subtle px-3 py-1 rounded-md border border-border">
+          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground bg-surface-subtle px-3 py-1 rounded-full border border-border">
             <ShieldCheck className="w-4 h-4 text-primary" />
             <span className="text-foreground font-semibold">IEEE INSAT Student Branch</span>
             <span>•</span>
             <span className="font-mono text-muted-foreground">Logistics Console</span>
           </div>
         ) : (
-          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground bg-surface-subtle px-3 py-1 rounded-md border border-border">
+          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground bg-surface-subtle px-3 py-1 rounded-full border border-border">
             <span className="w-2 h-2 rounded-full bg-primary" />
             <span className="text-foreground font-semibold">IEEE INSAT Student Branch</span>
             <span>•</span>
@@ -282,29 +321,38 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Right Controls: Switcher, Cart & User Account */}
       <div className="flex items-center gap-1.5 sm:gap-2.5">
-        {user && <NotificationBell key={user.id} userId={user.id} />}
+        <button
+          type="button"
+          onClick={toggle}
+          className={cn(
+            "min-h-11 min-w-11 items-center justify-center rounded-full text-muted-foreground hover:bg-surface-subtle hover:text-foreground",
+            user ? "hidden sm:flex" : "flex"
+          )}
+          aria-label={`Switch to ${nextTheme} theme`}
+        >
+          <ThemeIcon className="h-5 w-5" />
+        </button>
+        {user && <NotificationBell key={user.id} userId={user.id} onArrival={onArrival} />}
         {/* Quick Workspace Switcher for Board / Superadmin */}
         {hasBoardAccess && (
           <Link
             to={isBoard ? "/app/equipment" : "/board"}
             className={cn(
-              "flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-xs min-h-[34px]",
+              "hidden sm:flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-full transition-all shadow-xs min-h-[34px]",
               isBoard
                 ? "bg-surface-subtle border border-border text-foreground hover:bg-muted"
-                : "bg-[#002855] text-white hover:bg-[#003875]"
+                : "bg-brand-navy text-white border border-white/10 hover:brightness-150"
             )}
           >
             {isBoard ? (
               <>
                 <Compass className="w-3.5 h-3.5 text-primary" />
-                <span className="hidden xs:inline">Member View</span>
-                <span className="xs:hidden">Member</span>
+                <span className="whitespace-nowrap">Member View</span>
               </>
             ) : (
               <>
-                <ShieldCheck className="w-3.5 h-3.5 text-[#00B5E2]" />
-                <span className="hidden xs:inline">Board Console</span>
-                <span className="xs:hidden">Board</span>
+                <ShieldCheck className="w-3.5 h-3.5 text-brand-periwinkle" />
+                <span>Board Console</span>
               </>
             )}
           </Link>
@@ -314,9 +362,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onOpenAuth}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shadow-xs min-h-[36px]"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full bg-primary bg-gradient-brand text-primary-foreground hover:brightness-110 transition-all shadow-elevation min-h-11"
           >
-            <LogIn className="w-3.5 h-3.5" />
+            <LogIn className="sign-in-icon w-3.5 h-3.5" />
             <span>Sign In</span>
           </button>
         )}
@@ -325,11 +373,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           <Link
             to="/app/selection"
             className="relative flex items-center justify-center w-10 h-10 rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary min-w-[44px] min-h-[44px]"
-            aria-label={cartCount > 0 ? `Shopping cart (${cartCount} items)` : "Shopping cart"}
+            aria-label={cartCount > 0 ? `Your selection: ${cartCount}` : "Your selection"}
           >
-            <ShoppingBag className="w-5 h-5" />
+            <ShoppingBag data-selection-icon className="w-5 h-5" />
             {cartCount > 0 && (
-              <span className="absolute top-1 right-1 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-primary rounded-full animate-in zoom-in-50 duration-150">
+              <span
+                key={cartCount}
+                className="pop absolute top-1 right-1 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[11px] font-bold text-white bg-primary rounded-full"
+              >
                 {cartCount}
               </span>
             )}
@@ -339,18 +390,19 @@ export const TopBar: React.FC<TopBarProps> = ({
         {user && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
-                className="flex items-center gap-2 p-1 rounded-full sm:rounded-md hover:bg-muted/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary min-h-[44px] min-w-[44px]"
-                aria-label="User menu"
-              >
-                <div className="w-8 h-8 rounded-full bg-primary/10 text-primary font-bold text-xs flex items-center justify-center border border-primary/20">
+              <button className="flex items-center gap-2 p-1 rounded-full sm:rounded-md hover:bg-muted/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary min-h-[44px] min-w-[44px]">
+                <span className="sr-only">User menu</span>
+                <div
+                  aria-hidden="true"
+                  className="w-8 h-8 rounded-full bg-primary/10 text-primary font-bold text-xs flex items-center justify-center border border-primary/20"
+                >
                   {user.name ? user.name.charAt(0).toUpperCase() : <UserIcon className="w-4 h-4" />}
                 </div>
                 <div className="hidden sm:flex flex-col text-left">
                   <span className="text-xs font-semibold text-foreground leading-none">
                     {user.name}
                   </span>
-                  <span className="text-[10px] text-muted-foreground leading-tight mt-0.5">
+                  <span className="text-xs text-muted-foreground leading-tight mt-0.5">
                     {user.role === "SUPERADMIN"
                       ? "Superadmin"
                       : user.role === "BOARD"
@@ -371,7 +423,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <div className="p-2">
                 <Badge
                   variant={user.role === "USER" ? "secondary" : "default"}
-                  className="w-full justify-center text-[10px]"
+                  className="w-full justify-center text-xs"
                 >
                   {user.role === "SUPERADMIN"
                     ? "Clearance: Superadmin"
@@ -396,7 +448,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                         </>
                       ) : (
                         <>
-                          <ShieldCheck className="w-4 h-4 text-[#00B5E2]" />
+                          <ShieldCheck className="w-4 h-4 text-primary" />
                           <span>Switch to Board Console</span>
                         </>
                       )}
@@ -407,8 +459,15 @@ export const TopBar: React.FC<TopBarProps> = ({
 
               <DropdownMenuSeparator />
               <DropdownMenuItem
+                onClick={toggle}
+                className="gap-2 cursor-pointer min-h-11 text-xs font-medium sm:hidden"
+              >
+                <ThemeIcon className="w-4 h-4" />
+                <span>Switch to {nextTheme} theme</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
                 onClick={onSignOut}
-                className="gap-2 text-destructive focus:text-destructive cursor-pointer min-h-[36px]"
+                className="gap-2 text-destructive focus:text-destructive cursor-pointer min-h-11"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Sign Out</span>
@@ -421,12 +480,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onSignOut}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive/10 rounded-lg transition-colors min-h-[34px] border border-destructive/20 hover:border-destructive/40"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive/10 rounded-full transition-colors min-h-[34px] border border-destructive/20 hover:border-destructive/40"
             title="Sign out"
             aria-label="Sign out"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Sign Out</span>
+            <span className="hidden whitespace-nowrap sm:inline">Sign Out</span>
           </button>
         )}
       </div>

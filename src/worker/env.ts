@@ -22,8 +22,14 @@ export interface Env {
   BREVO_SENDER_EMAIL?: string;
   BREVO_SENDER_NAME?: string;
   CRON_SECRET?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
   VERCEL_URL?: string;
   VERCEL_PROJECT_PRODUCTION_URL?: string;
   API_RATE_LIMIT_PER_MINUTE: number;
   AUTH_RATE_LIMIT_PER_MINUTE: number;
+  /** Set only while email is down: staff then sign in with the password alone. */
+  STAFF_CODE_OFF?: boolean;
+  /** How long stock may be read from memory. Nothing is remembered when it is not set. */
+  STOCK_CACHE_MS?: number;
 }

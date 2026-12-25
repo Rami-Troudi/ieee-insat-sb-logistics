@@ -14,6 +14,7 @@ if (!url.startsWith("file:") && process.env.CONFIRM_SB_DATABASE !== "true") {
 
 const client = createClient({ url, authToken });
 const password = process.env.SUPERADMIN_PASSWORD || randomBytes(24).toString("base64url");
+if (password.length < 16) throw new Error("SUPERADMIN_PASSWORD needs at least 16 characters.");
 const passwordHash = await hashPassword(password);
 const now = Date.now();
 try {

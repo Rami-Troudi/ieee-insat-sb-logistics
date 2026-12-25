@@ -287,7 +287,7 @@ export const AssetQrStickerModal: React.FC<AssetQrStickerModalProps> = ({
         </DialogHeader>
 
         {/* Physical Sticker Preview (Simulating 50mm x 30mm label) */}
-        <div className="p-4 rounded-xl border-2 border-primary/40 bg-white text-slate-900 shadow-md space-y-3">
+        <div className="p-4 light rounded-xl border-2 border-primary/40 bg-white text-slate-900 shadow-md space-y-3">
           {/* Header */}
           <div className="flex items-center justify-between pb-2 border-b border-primary/20">
             <div>
