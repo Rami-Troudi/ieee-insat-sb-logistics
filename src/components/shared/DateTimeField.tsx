@@ -15,7 +15,7 @@ import { DATE_INPUT, firstChoiceAfter, parseDateInput, TUNIS } from "@/lib/date-
 import { cn } from "@/lib/utils";
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
-const QUARTERS = [0, 15, 30, 45];
+const MINUTES = Array.from({ length: 60 }, (_, minute) => minute);
 const two = (value: number) => String(value).padStart(2, "0");
 
 /**
@@ -94,7 +94,6 @@ function Picker({
   const firstDay = first.startOf("day");
   const today = DateTime.now().setZone(TUNIS).startOf("day");
   const weeks = day.startOf("month").startOf("week");
-  const minutes = [...new Set([...QUARTERS, value.minute])].sort((a, b) => a - b);
 
   useEffect(() => {
     if (!moveFocus.current) return;
@@ -226,13 +225,13 @@ function Picker({
                 name="hour"
                 value={hour}
                 checked={hour === value.hour}
-                disabled={value.set({ hour, minute: 45 }) < first}
+                disabled={value.set({ hour, minute: 59 }) < first}
                 onChoose={() => onChange(value.set({ hour }))}
               />
             ))}
           </TimeList>
           <TimeList legend="Minutes">
-            {minutes.map((minute) => (
+            {MINUTES.map((minute) => (
               <TimeChoice
                 key={minute}
                 name="minute"
@@ -282,7 +281,7 @@ function TimeList({ legend, children }: { legend: string; children: ReactNode })
       </span>
       <div
         ref={list}
-        className="relative flex min-h-0 gap-1.5 overflow-auto overscroll-contain p-0.5 [scrollbar-width:thin] sm:w-[4.25rem] sm:flex-col"
+        className="relative flex min-h-0 gap-1.5 overflow-auto overscroll-contain p-0.5 [scrollbar-color:var(--border-strong)_transparent] [scrollbar-width:thin] sm:w-[4.25rem] sm:flex-col"
       >
         {children}
       </div>

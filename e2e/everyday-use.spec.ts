@@ -117,12 +117,12 @@ test("dates are chosen in the site's own picker, by touch or by keyboard", async
   await expect(picker.getByRole("button", { name: "Done" })).toBeInViewport({ ratio: 1 });
   expect(await picker.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
 
-  // Nothing in the past can be chosen, and 09:00 today becomes the next free quarter hour.
+  // Nothing in the past can be chosen, and 09:00 today becomes the next minute.
   await expect(picker.getByRole("button", { name: "Tuesday 4 March 2031" })).toBeDisabled();
   await expect(picker.getByRole("button", { name: "Previous month" })).toBeDisabled();
   await picker.getByRole("button", { name: "Today" }).click();
-  await expect(picker).toContainText("Wednesday 5 March 2031 at 10:30");
-  await expect(picker.getByRole("radio", { name: "09", exact: true })).toBeDisabled();
+  await expect(picker).toContainText("Wednesday 5 March 2031 at 10:21");
+  await expect(picker.getByRole("radio", { name: "09", exact: true }).first()).toBeDisabled();
   await expect(picker.getByRole("radio", { name: "15", exact: true }).last()).toBeDisabled();
 
   await page.keyboard.press("PageDown");
@@ -130,11 +130,11 @@ test("dates are chosen in the site's own picker, by touch or by keyboard", async
   await page.keyboard.press("ArrowDown");
   await expect(picker.getByRole("button", { name: "Sunday 13 April 2031" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await picker.getByRole("radio", { name: "14", exact: true }).check();
+  await picker.getByRole("radio", { name: "14", exact: true }).first().check();
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();
   await expect(field).toBeFocused();
-  await expect(field).toHaveText("Sun 13 Apr 2031 · 14:30");
+  await expect(field).toHaveText("Sun 13 Apr 2031 · 14:21");
   await expect(page.getByRole("button", { name: /^Return / })).toContainText("Apr 2031");
 });
 

@@ -6,12 +6,9 @@ export const DATE_INPUT = "yyyy-LL-dd'T'HH:mm";
 export const parseDateInput = (value: string) =>
   DateTime.fromFormat(value, DATE_INPUT, { zone: TUNIS });
 
-/** The date picker offers quarter hours; this is the first one after `time`. */
+/** The first minute the date picker offers after `time`. */
 export function firstChoiceAfter(time: DateTime) {
-  const quarter = 15 * 60_000;
-  return DateTime.fromMillis((Math.floor(time.toMillis() / quarter) + 1) * quarter, {
-    zone: TUNIS,
-  });
+  return time.setZone(TUNIS).startOf("minute").plus({ minutes: 1 });
 }
 
 export function dateWindowError(start: string, end: string) {
