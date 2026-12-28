@@ -107,8 +107,6 @@ node scripts/check-database.mjs
 
 Restore recreates tables, data, indexes and triggers, then verifies integrity and foreign keys. Review account/loan counts and immutable audit history before any configuration switch. Restore application environment variables after the local drill. For production recovery, restore to a separate SB database using reviewed provider controls, validate it first, and switch configuration only during an authorized recovery operation. Live remote recovery was not exercised by this implementation.
 
-## Former deferred P1 behavior
-
-Borrower account ownership, session invalidation on role change and overdue-capacity stock removal are fixed. The app's scanner now records only after a tap; the older per-label scan endpoint keeps its inferred behavior. See [the correction record](review-fixes.md).
+## Changing a role
 
 Changing a role signs the account out. Staff sign in with a password and an emailed code, so a borrower promoted to staff needs one set by a superadmin first.

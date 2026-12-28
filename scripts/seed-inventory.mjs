@@ -15,7 +15,7 @@ const timestamp = Date.now();
 const products = [
   {
     code: "SB-EXT",
-    name: "Rallonge",
+    name: "Extension cord",
     category: "Power",
     description: "Extension cord for event equipment.",
     icon: "rallonge.svg",
@@ -23,7 +23,7 @@ const products = [
   },
   {
     code: "SB-STRIP",
-    name: "Multiprise",
+    name: "Power strip",
     category: "Power",
     description: "Power strip for event equipment.",
     icon: "multiprise.svg",
@@ -31,7 +31,7 @@ const products = [
   },
   {
     code: "SB-PROJ",
-    name: "Projecteur",
+    name: "Projector",
     category: "Display",
     description: "Projector for presentations and events.",
     icon: "projecteur.svg",
@@ -39,7 +39,7 @@ const products = [
   },
   {
     code: "SB-HDMI",
-    name: "Câble HDMI",
+    name: "HDMI cable",
     category: "Display",
     description: "HDMI cable for connecting displays and projectors.",
     icon: "hdmi.svg",
@@ -47,7 +47,7 @@ const products = [
   },
   {
     code: "SB-POINTER",
-    name: "Pointeur",
+    name: "Presentation pointer",
     category: "Presentation",
     description: "Presentation pointer.",
     icon: "pointeur.svg",
@@ -55,7 +55,7 @@ const products = [
   },
   {
     code: "SB-ROUTER",
-    name: "Routeur",
+    name: "Router",
     category: "Network",
     description: "Router for event connectivity.",
     icon: "routeur.svg",
@@ -63,7 +63,7 @@ const products = [
   },
   {
     code: "SB-TV",
-    name: "Télévision",
+    name: "Television",
     category: "Display",
     description: "Television for presentations and events.",
     icon: "television.svg",
